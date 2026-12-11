@@ -140,6 +140,27 @@ public class LogEntryStorageHeaderTest {
         assertThat(new String(appended.command())).isEqualTo("appended");
     }
 
+    /**
+     * A legacy file has no header, so its first entry starts the file. Truncating at that entry must still make it the
+     * first entry of the log, like in a file with a header.
+     */
+    public void testLegacyFileRemoveOldAtFirstEntry() throws IOException {
+        writeLegacyFile(entry(1, "legacy-one"), entry(1, "legacy-two"));
+
+        storage = createStorage();
+        storage.open();
+        storage.reload();
+
+        storage.removeOld(1);
+        writeEntries(3, entry(2, "appended"));
+
+        assertThat(storage.getFirstAppended()).isEqualTo(1);
+        assertThat(storage.getLastAppended()).isEqualTo(3);
+        assertThat(new String(storage.getLogEntry(1).command())).isEqualTo("legacy-one");
+        assertThat(new String(storage.getLogEntry(2).command())).isEqualTo("legacy-two");
+        assertThat(new String(storage.getLogEntry(3).command())).isEqualTo("appended");
+    }
+
     public void testUnknownVersionRefusesToOpen() throws IOException {
         writeFileHeader((byte) 99);
 

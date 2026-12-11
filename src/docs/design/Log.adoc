@@ -140,6 +140,7 @@ The log removes entries in three ways, each for a different reason:
 Removes the entries before `index`; `first_appended` becomes `index`.
 Used after a snapshot, to drop the entries the snapshot covers (see above).
 The index is capped at the commit index, so committed entries that are not in a snapshot are never removed.
+A snapshot can be taken before any entry is committed, so a truncation may have nothing to remove and leaves the log unchanged.
 
 `deleteAllEntriesStartingFrom(index)`::
 Removes the entries at and after `index`, and updates `last_appended` and the current term to the remaining log.

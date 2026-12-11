@@ -249,6 +249,24 @@ public class LogTest {
     }
 
     /**
+     * A truncation with nothing committed removes nothing, and the log must stay usable. A node reaches this by taking
+     * a snapshot before its first entry is committed.
+     */
+    public void testTruncateNothingCommittedKeepsLogUsable(Log log) throws Exception {
+        this.log=log;
+        log.init(filename, null);
+        appendIndexed(log, 1, 3, 1);
+        assertThat(log.commitIndex()).isZero();
+
+        log.truncate(0);
+        appendIndexed(log, 4, 4, 1);
+
+        assertThat(log.lastAppended()).isEqualTo(4);
+        for(int i=1; i <= 4; i++)
+            assertIndexedEntry(log.get(i), i, 1);
+    }
+
+    /**
      * A node that restarts creates a new log instance each time, and every restart must load the latest metadata.
      */
     @Test(dataProvider = "logFactoryProvider")

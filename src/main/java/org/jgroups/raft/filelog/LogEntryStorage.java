@@ -265,12 +265,27 @@ public final class LogEntryStorage {
       return readHeader(this, position);
    }
 
+   /**
+    * Removes the entries before {@code index}, which becomes the first entry of the log.
+    * <p>
+    * Callers truncate up to the commit index without knowing whether any entry precedes it, so a truncation that
+    * removes nothing must leave the log unchanged and usable for later appends.
+    * </p>
+    *
+    * @param index entries strictly before this index are removed
+    * @throws IOException if the file cannot be truncated
+    */
    public void removeOld(long index) throws IOException {
       long indexToRemove = Math.min(lastAppended, index);
       long pos = positionCache.getPosition(indexToRemove);
+
+      // No entry at the truncation point and the index is within the log.
+      // This means nothing to remove.
+      if (pos < 0 && index <= lastAppended)
+         return;
+
       if (pos > 0) {
-         // if pos is < 0, means the entry does not exist
-         // if pos == 0, means there is nothing to truncate
+         // if pos == 0 is the first entry means there is nothing to truncate
          // We pass the entry offset so we can keep the file header and truncate the content from index.
          fileStorage.truncateFrom(pos, entryStartOffset);
       }

@@ -203,12 +203,13 @@ final class FilePositionCache {
          // nothing to copy
          return new FilePositionCache(logIndex);
       }
-      final long positionToDecrement = positionPage.get(pageOffset) - baseOffset;
-      if (positionToDecrement == EMPTY) {
-         // truncating to an index larger than last appended (example, snapshot transfer from leader -> follower)
-         // nothing to copy
+      final long position = positionPage.get(pageOffset);
+      if (position == EMPTY) {
+         // No entry at logIndex.
+         // Either it is past lastAppeneded (e.g., snapshot transfer) or the log has nothing before it to remove.
          return new FilePositionCache(logIndex);
       }
+      long positionToDecrement = position - baseOffset;
       // copy from cacheIndex until lastNotEmptyIndex
       final int oldPages = positionPages.size();
       final FilePositionCache newCache = new FilePositionCache(logIndex, oldPages - pageIndex);
