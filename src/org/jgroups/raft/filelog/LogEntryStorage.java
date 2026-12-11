@@ -209,8 +209,12 @@ public class LogEntryStorage {
    public void removeOld(long index) throws IOException {
       long indexToRemove = Math.min(lastAppended, index);
       long pos = positionCache.getPosition(indexToRemove);
+      // No entry at the truncation point and the index is within the log.
+      // There is nothing to remove.
+      if (pos < 0 && index <= lastAppended)
+         return;
+
       if (pos > 0) {
-         // if pos is < 0, means the entry does not exist
          // if pos == 0, means there is nothing to truncate
          fileStorage.truncateFrom(pos);
       }

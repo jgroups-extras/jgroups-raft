@@ -534,6 +534,25 @@ public class SynchronousTests extends BaseRaftClusterTest<RaftCluster> {
         assertCommitTableIndeces(address(1), raft_a, 10, 10, 11);
     }
 
+    /**
+     * A follower learns the commit index only with the next append, so its first entry can exceed the log size limit
+     * while nothing is committed yet. The snapshot it takes then must not stop it from accepting the next writes.
+     */
+    public void testFollowerSnapshotBeforeFirstCommitKeepsAccepting(@SuppressWarnings("unused") Class<?> logClass) throws Exception {
+        RAFT raftB = raft(1);
+        raftB.maxLogSize(1);
+
+        add(1);
+        assertThat(raftB.numSnapshots()).isEqualTo(1);
+        assertThat(raftB.commitIndex()).isZero();
+
+        add(2);
+        add(3);
+        expect(6, stateMachine(0).counter());
+        assertIndices(3, 3, TERM, raft(0));
+        assertIndices(3, 2, TERM, raftB);
+    }
+
     public void testSnapshotSentToFollower(@SuppressWarnings("unused") Class<?> logClass) throws Exception {
         RAFT raft_a = raft(0);
         raft_a.setLeaderAndTerm(address(0), 20);

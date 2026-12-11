@@ -227,6 +227,38 @@ public class LogTest {
         assertNotNull(log.get(11));
     }
 
+    /**
+     * A truncation with nothing committed removes nothing, and the log must stay usable. A node reaches this by taking
+     * a snapshot before its first entry is committed.
+     */
+    public void testTruncateNothingCommittedKeepsLogUsable(Log log) throws Exception {
+        this.log=log;
+        log.init(filename, null);
+        appendIndexed(log, 1, 3);
+        assertEquals(log.commitIndex(), 0);
+
+        log.truncate(0);
+        appendIndexed(log, 4, 4);
+
+        assertEquals(log.lastAppended(), 4);
+        for(int i=1; i <= 4; i++) {
+            LogEntry entry=log.get(i);
+            assertNotNull(entry, "Missing entry " + i);
+            assertEquals(entry.command()[entry.offset()], (byte)i, "Wrong data for entry " + i);
+        }
+    }
+
+    /**
+     * Appends one entry per index in {@code [from, to]}, each holding its own index as data, so a read from the wrong
+     * position is visible.
+     */
+    private static void appendIndexed(Log log, int from, int to) {
+        LogEntries le=new LogEntries();
+        for(int i=from; i <= to; i++)
+            le.add(new LogEntry(1, new byte[]{(byte)i}));
+        log.append(from, le);
+    }
+
 
     public void testTruncateAndReopen(Log log) throws Exception {
         this.log = log;
