@@ -14,6 +14,7 @@ import org.jgroups.raft.util.internal.Json;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.net.InetAddress;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -171,7 +172,8 @@ public class CLIIntegrationTest {
         String clusterName = cluster.channel(0).getClusterName();
         String[] fullArgs = Stream.concat(
                 Stream.of(args),
-                Stream.of("-cluster", clusterName, "-timeout", "500")
+                Stream.of("-cluster", clusterName, "-timeout", "500",
+                        "-bind-addr", InetAddress.getLoopbackAddress().getHostAddress())
         ).toArray(String[]::new);
 
         int exitCode = JGroupsRaftCLI.internal(fullArgs, cli -> cli.setOut(new PrintWriter(output)));
