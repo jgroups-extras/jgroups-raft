@@ -65,6 +65,7 @@
         <asciidoctorj.diagram.version>3.2.1</asciidoctorj.diagram.version>
         <asciidoctorj.diita.version>1.0.3</asciidoctorj.diita.version>
         <maven.build.timestamp.format>yyyy-MM-dd HH</maven.build.timestamp.format>
+        <site.node.version>v22.12.0</site.node.version>
 
         <!-- Code quality red tape. -->
         <version.puppycrawl>12.3.1</version.puppycrawl>
@@ -89,6 +90,7 @@
         <version.asciidoctor.plugin>3.2.0</version.asciidoctor.plugin>
         <version.javadoc.plugin>3.12.0</version.javadoc.plugin>
         <version.gpg.plugin>3.2.8</version.gpg.plugin>
+        <version.download.plugin>2.2.0</version.download.plugin>
     </properties>
 
     <organization>
@@ -721,14 +723,16 @@
             </properties>
             <build>
                 <plugins>
-                    <!-- Generate the tables with the protocol properties. -->
+                    <!-- Generates the protocol property tables into target/generated-docs. It is not bound to a phase,
+                         because the Antora Collector extension runs it in each documentation version it builds
+                         (see ext.collector in src/docs/antora.yml). -->
                     <plugin>
                         <groupId>org.codehaus.mojo</groupId>
                         <artifactId>exec-maven-plugin</artifactId>
                         <executions>
                             <execution>
                                 <id>generate-protocol-properties</id>
-                                <phase>prepare-package</phase>
+                                <phase>none</phase>
                                 <goals>
                                     <goal>exec</goal>
                                 </goals>
@@ -740,13 +744,15 @@
                                 <argument>-classpath</argument>
                                 <classpath />
                                 <argument>org.jgroups.raft.util.PropsToAsciidoc</argument>
-                                <argument>${basedir}/src/docs/manual/protocols-template.adoc</argument>
+                                <argument>${basedir}/src/docs/modules/ROOT/partials/manual/protocols-template.adoc</argument>
+                                <argument>${project.build.directory}/generated-docs/protocols-generated.adoc</argument>
                             </arguments>
                         </configuration>
                     </plugin>
 
-                    <!-- Generates the manual files. -->
-                    <!-- The generated output is in target/doc/manual/manual.html -->
+                    <!-- Renders the ditaa diagrams into target/antora-diagrams. It is not bound to a phase, because the
+                         Antora Collector extension runs it in each documentation version it builds. The HTML it writes
+                         is discarded, and the site pages come from Antora. -->
                     <plugin>
                         <groupId>org.asciidoctor</groupId>
                         <artifactId>asciidoctor-maven-plugin</artifactId>
@@ -756,58 +762,29 @@
                                 <require>asciidoctor-diagram</require>
                             </requires>
                             <attributes>
-                                <revdate>${maven.build.timestamp}</revdate>
-                                <organization>${project.organization.name}</organization>
-                                <source-highlighter>rouge</source-highlighter>
-                                <rouge-style>github</rouge-style>
-                                <icons>font</icons>
-                                <toclevels>3</toclevels>
-                                <sectnums>true</sectnums>
-                                <sectnumlevels>3</sectnumlevels>
-                                <sectanchors>true</sectanchors>
+                                <!-- Antora sets these to partial$ resource IDs. -->
+                                <manual-dir>../partials/manual</manual-dir>
+                                <cli-dir>../partials/cli</cli-dir>
+                                <design-dir>../partials/design</design-dir>
+                                <generated-dir>${project.build.directory}/generated-docs</generated-dir>
+                                <diagram-cachedir>${project.build.directory}/asciidoctor-diagram</diagram-cachedir>
                             </attributes>
                         </configuration>
 
                         <executions>
                             <execution>
-                                <id>generate-manual</id>
-                                <phase>prepare-package</phase>
+                                <id>render-diagrams</id>
+                                <phase>none</phase>
                                 <goals>
                                     <goal>process-asciidoc</goal>
                                 </goals>
 
                                 <configuration>
-                                    <sourceDocumentName>manual.adoc</sourceDocumentName>
-                                    <sourceDirectory>src/docs/manual</sourceDirectory>
-                                    <outputDirectory>${project.build.directory}/doc/manual</outputDirectory>
-                                </configuration>
-                            </execution>
-
-                            <execution>
-                                <id>generate-cli-manual</id>
-                                <phase>prepare-package</phase>
-                                <goals>
-                                    <goal>process-asciidoc</goal>
-                                </goals>
-
-                                <configuration>
-                                    <sourceDocumentName>index.adoc</sourceDocumentName>
-                                    <sourceDirectory>src/docs/cli</sourceDirectory>
-                                    <outputDirectory>${project.build.directory}/doc/cli</outputDirectory>
-                                </configuration>
-                            </execution>
-
-                            <execution>
-                                <id>generate-design</id>
-                                <phase>prepare-package</phase>
-                                <goals>
-                                    <goal>process-asciidoc</goal>
-                                </goals>
-
-                                <configuration>
-                                    <sourceDocumentName>index.adoc</sourceDocumentName>
-                                    <sourceDirectory>src/docs/design</sourceDirectory>
-                                    <outputDirectory>${project.build.directory}/doc/design</outputDirectory>
+                                    <sourceDirectory>src/docs/modules/ROOT/pages</sourceDirectory>
+                                    <outputDirectory>${project.build.directory}/antora-diagrams-html</outputDirectory>
+                                    <attributes>
+                                        <imagesoutdir>${project.build.directory}/antora-diagrams</imagesoutdir>
+                                    </attributes>
                                 </configuration>
                             </execution>
                         </executions>
@@ -825,6 +802,74 @@
                                 <version>${asciidoctorj.diita.version}</version>
                             </dependency>
                         </dependencies>
+                    </plugin>
+
+                    <!-- Downloads the Antora UI bundle and verifies its checksum. Antora publishes no versioned bundle, so this
+                         pins the file built by one GitLab job. To update the UI, or if GitLab expires the file, change the job
+                         number and the checksum together. -->
+                    <plugin>
+                        <groupId>io.github.download-maven-plugin</groupId>
+                        <artifactId>download-maven-plugin</artifactId>
+                        <version>${version.download.plugin}</version>
+                        <executions>
+                            <execution>
+                                <id>download-ui-bundle</id>
+                                <phase>prepare-package</phase>
+                                <goals>
+                                    <goal>wget</goal>
+                                </goals>
+                                <configuration>
+                                    <uri>https://gitlab.com/antora/antora-ui-default/-/jobs/18623053396/artifacts/raw/build/ui-bundle.zip</uri>
+                                    <outputDirectory>${project.build.directory}/antora-ui</outputDirectory>
+                                    <outputFileName>ui-bundle.zip</outputFileName>
+                                    <sha256>bde9b8701c2c67dacf0ccc12c74051c3ccc318d58864af96c3515bf3c2730354</sha256>
+                                    <alwaysVerifyChecksum>true</alwaysVerifyChecksum>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+
+                    <!-- Builds the website with Antora into target/site. Node is installed into target/node,
+                         so no local Node or npm installation is needed. -->
+                    <plugin>
+                        <groupId>com.github.eirslett</groupId>
+                        <artifactId>frontend-maven-plugin</artifactId>
+                        <version>1.15.1</version>
+                        <configuration>
+                            <workingDirectory>src/docs/site</workingDirectory>
+                            <installDirectory>${project.build.directory}/node</installDirectory>
+                            <nodeVersion>${site.node.version}</nodeVersion>
+                        </configuration>
+                        <executions>
+                            <execution>
+                                <id>install-node</id>
+                                <phase>prepare-package</phase>
+                                <goals>
+                                    <goal>install-node-and-npm</goal>
+                                </goals>
+                            </execution>
+                            <execution>
+                                <id>install-site-dependencies</id>
+                                <phase>prepare-package</phase>
+                                <goals>
+                                    <goal>npm</goal>
+                                </goals>
+                                <configuration>
+                                    <!-- Uses the local npm cache first, so builds work offline once it is filled. -->
+                                    <arguments>install --prefer-offline --no-audit --no-fund</arguments>
+                                </configuration>
+                            </execution>
+                            <execution>
+                                <id>build-site</id>
+                                <phase>package</phase>
+                                <goals>
+                                    <goal>npm</goal>
+                                </goals>
+                                <configuration>
+                                    <arguments>run site</arguments>
+                                </configuration>
+                            </execution>
+                        </executions>
                     </plugin>
                 </plugins>
             </build>

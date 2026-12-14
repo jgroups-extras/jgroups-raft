@@ -1,0 +1,143 @@
+/* Styles for the landing page only. The palette variables come from docs.css. */
+body.home {
+  overflow-x: hidden;
+}
+
+/* No top padding: the default UI already pads the body by the navbar height. */
+.home-main {
+  max-width: 64rem;
+  margin: 0 auto;
+  padding: 0 1.5rem 3rem;
+}
+
+/* The default UI styles content only inside .doc, which is narrower than the landing page needs.
+   It also hyphenates words automatically, which breaks the short landing page texts. */
+.home-main .doc {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  -webkit-hyphens: none;
+  hyphens: none;
+}
+
+/* The title and the hero form one dark band across the full width of the window. */
+.home-main .home-title,
+.home-main .hero {
+  margin-left: calc(50% - 50vw);
+  margin-right: calc(50% - 50vw);
+  padding-left: 1.5rem;
+  padding-right: 1.5rem;
+  background: var(--jgr-dark);
+  color: #fff;
+  text-align: center;
+}
+
+.home-main .home-title {
+  font-size: 3rem;
+  margin-top: 0;
+  padding-top: 4rem;
+}
+
+/* flow-root keeps the tagline's top margin inside the band, instead of collapsing into a white strip above it. */
+.home-main .hero {
+  display: flow-root;
+  margin-top: 0;
+  margin-bottom: 1rem;
+  padding-bottom: 3.5rem;
+}
+
+.home-main .hero .tagline {
+  max-width: 44rem;
+  margin: 1rem auto 2rem;
+  font-size: 1.35rem;
+  color: var(--jgr-muted-on-dark);
+}
+
+.home-main a.button {
+  display: inline-block;
+  margin: 0.25rem;
+  padding: 0.6rem 1.4rem;
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: 4px;
+  color: #fff;
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.home-main a.button:hover {
+  background: var(--jgr-dark-hover);
+}
+
+.home-main a.button.primary {
+  background: #fff;
+  border-color: #fff;
+  color: var(--jgr-dark);
+}
+
+.home-main a.button.primary:hover {
+  background: var(--jgr-tint);
+}
+
+.home-main .badges ul {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  list-style: none;
+  margin: 1.5rem 0 0;
+  padding: 0;
+}
+
+/* The default UI adds a top margin to every list item after the first, which misaligns the pills. */
+.home-main .badges ul > li,
+.home-main .badges ul > li + li {
+  margin: 0;
+  padding: 0.2rem 0.75rem;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 999px;
+  font-size: 0.85rem;
+  color: var(--jgr-muted-on-dark);
+}
+
+.home-main .sect1 {
+  margin-top: 3.5rem;
+}
+
+.home-main .sect1 > h2 {
+  text-align: center;
+  margin-bottom: 1.5rem;
+  color: var(--jgr-dark);
+}
+
+.home-main .features > .content {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: 1rem;
+}
+
+.home-main .feature.sidebarblock {
+  margin: 0;
+  padding: 1.25rem;
+  border: 1px solid var(--jgr-border);
+  border-top: 3px solid var(--jgr-blue);
+  border-radius: 6px;
+  background: var(--jgr-tint);
+}
+
+.home-main .usecases .features > .content {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr));
+}
+
+.home-main .usecases .feature.sidebarblock {
+  background: #fff;
+}
+
+.home-main .steps ul {
+  max-width: 44rem;
+  margin: 0 auto;
+}
+
+.home-main .steps li {
+  margin-bottom: 0.5rem;
+}

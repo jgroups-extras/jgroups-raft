@@ -1,0 +1,3 @@
+* xref:manual.adoc[User manual]
+* xref:cli.adoc[CLI reference]
+* xref:design.adoc[Design documents]

@@ -1,7 +1,6 @@
 = Schema Validation Design
 :author: José Bolina
 :description: The design of the state machine schema validation system.
-:homepage: https://jgroups-extras.github.io/jgroups-raft
 :sectnums:
 
 This document describes the state machine schema validation system introduced in jgroups-raft 2.0.
@@ -35,7 +34,7 @@ Schema validation detects backwards-incompatible changes at startup, before any 
 
 === Startup Flow
 
-[ditaa]
+[ditaa, schema-validation-startup, svg]
 ----
 +------------------------------+
 |   JGroupsRaftImpl.start()    |
@@ -306,4 +305,4 @@ A command's log entries are behind a snapshot when:
 [bibliography]
 == References
 
-* [[[raft,1]]] Ongaro, D., & Ousterhout, J. (2014). In search of an understandable consensus algorithm. USENIX Annual Technical Conference.
+* [[[raft-paper-schema,1]]] Ongaro, D., & Ousterhout, J. (2014). In search of an understandable consensus algorithm. USENIX Annual Technical Conference.

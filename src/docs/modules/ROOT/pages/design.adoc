@@ -1,0 +1,39 @@
+= Distributed consensus with JGroups Raft
+Bela Ban <belaban@yahoo.com>
+José Bolina <jbolina@redhat.com>
+:toclevels: 3
+:doctype: book
+:sectnums:
+:partnums:
+
+&copy; Red Hat 2014 – 2025
+
+This document is licensed under the
+http://creativecommons.org/licenses/by-sa/3.0/us/legalcode["Creative Commons Attribution-ShareAlike (CC-BY-SA) 3.0"]
+license.
+
+[colophon]
+= About
+
+This is the JGroups Raft design documents.
+It contains a collection of design documents for the various components of JGroups Raft.
+
+include::{design-dir}/Architecture.adoc[Architecture]
+
+include::{design-dir}/AppendEntries.adoc[AppendEntries design]
+
+include::{design-dir}/Election.adoc[ELECTION algorithm design]
+
+include::{design-dir}/Election2.adoc[ELECTION2 algorithm design]
+
+include::{design-dir}/LearnerNodes.adoc[Learner nodes]
+
+include::{design-dir}/Log.adoc[Persistent log design]
+
+include::{design-dir}/LogIntegrity.adoc[Log Integrity and Failure Handling]
+
+include::{design-dir}/BinarySerialization.adoc[Binary serialization]
+
+include::{design-dir}/SchemaValidation.adoc[Schema Validation]
+
+include::{design-dir}/CLI.adoc[JGroups Raft CLI]

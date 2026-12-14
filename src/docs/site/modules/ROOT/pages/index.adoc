@@ -1,0 +1,138 @@
+= JGroups Raft
+:page-layout: home
+:description: A Raft consensus library built on JGroups.
+
+[.hero]
+--
+[.tagline]
+A Raft consensus library built on JGroups.
+
+xref:jgroups-raft::manual.adoc#GettingStartedTutorial[Get started,role=button primary]
+xref:jgroups-raft::manual.adoc[Documentation,role=button]
+link:https://github.com/jgroups-extras/jgroups-raft[GitHub,role=button]
+
+[.badges]
+* Java 17{plus}
+* Apache License 2.0
+--
+
+[.why]
+== Features
+
+[.features]
+--
+[.feature]
+****
+*Embedded library*
+
+Consensus runs inside your application, with no separate coordination service to deploy and maintain.
+****
+
+[.feature]
+****
+*Annotation-based API*
+
+Declare the operations in an annotated Java interface and implement them with ordinary collections.
+****
+
+[.feature]
+****
+*JGroups networking*
+
+Transports, discovery, encryption, authentication and failure detection come from JGroups.
+****
+
+[.feature]
+****
+*Dynamic membership*
+
+Add and remove voting members while the cluster runs.
+New nodes can join as non-voting learners until you promote them.
+****
+
+[.feature]
+****
+*Log integrity checks*
+
+The default persistent log detects corruption, and a damaged member stops taking part in consensus.
+****
+
+[.feature]
+****
+*Membership-driven elections*
+
+JGroups membership changes start leader elections, instead of randomized timeouts.
+****
+
+[.feature]
+****
+*Health, metrics and CLI*
+
+Monitor the cluster with health checks and metrics, and manage it from the command line.
+****
+
+[.feature]
+****
+*Schema validation*
+
+With a persistent log, incompatible changes to the replicated operations are caught at startup.
+****
+
+[.feature]
+****
+*Tested with Jepsen*
+
+Replicated registers and counters are checked for consistency with https://github.com/jgroups-extras/jepsen-jgroups-raft[Jepsen tests].
+****
+--
+
+[.usecases]
+== Use cases
+
+[.features]
+--
+[.feature]
+****
+*Distributed configuration*
+
+Replicate configuration and cluster metadata across application instances.
+****
+
+[.feature]
+****
+*Coordination*
+
+Use a replicated state machine to coordinate locks, track ownership or allocate resources.
+****
+
+[.feature]
+****
+*Replicated state machines*
+
+Build application-specific services, such as a key-value store or a voting service, backed by a replicated log.
+****
+
+[.feature]
+****
+*Distributed counters*
+
+Allocate identifiers and sequence numbers using atomic increments on replicated counters.
+****
+--
+
+[.start]
+== Get started
+
+[.steps]
+* *Build a cluster in minutes.* The xref:jgroups-raft::manual.adoc#GettingStartedTutorial[getting started tutorial] builds and runs a three-member replicated key-value store.
+* *Explore an example application.* See how the https://github.com/jabolina/jgroups-raft-example[Quarkus voting service] uses JGroups Raft to replicate poll results. It requires Java 25 or later.
+* *Learn the concepts.* The xref:jgroups-raft::manual.adoc[user manual] covers state machines, membership, snapshots and operations.
+* *Manage a live cluster.* The xref:jgroups-raft::cli.adoc[CLI reference] shows how to monitor and administer a running cluster.
+* *See how it works.* The xref:jgroups-raft::design.adoc[design documents] explain the decisions behind each component.
+
+[.community]
+== Community
+
+* Ask questions in https://github.com/jgroups-extras/jgroups-raft/discussions[GitHub discussions] or the https://groups.google.com/forum/#!forum/jgroups-raft[discussion group].
+* Report bugs on https://github.com/jgroups-extras/jgroups-raft/issues[GitHub issues].
+* Contributions are welcome. Look at the issues page and get in touch with any questions.

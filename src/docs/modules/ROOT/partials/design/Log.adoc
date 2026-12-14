@@ -1,7 +1,6 @@
 = The persistent log (org.jgroups.protocols.raft.Log)
 :author: Bela Ban
 :description: The design of the persistent log storing Raft entries, election metadata and snapshots.
-:homepage: https://jgroups-extras.github.io/jgroups-raft
 :sectnums:
 
 The log is the durable storage of a Raft node. It stores three kinds of data:
@@ -31,7 +30,7 @@ Iteration works on elements in range [first_appended .. last_appended]
 
 The initial log looks like this (conceptually shown as an array):
 
-[ditaa]
+[ditaa, log-initial, svg]
 ----
                     0   1   2   3   4
                   ---------------------
@@ -47,7 +46,7 @@ The initial log looks like this (conceptually shown as an array):
 
 After adding A and B:
 
-[ditaa]
+[ditaa, log-appended, svg]
 ----
                     0   1   2   3   4
                   ---------------------
@@ -63,7 +62,7 @@ After adding A and B:
 
 Now we got acks from a majority of members for index 2:
 
-[ditaa]
+[ditaa, log-committed, svg]
 ----
                     0   1   2   3   4
                   ---------------------
@@ -78,7 +77,7 @@ Now we got acks from a majority of members for index 2:
 
 After adding a few more log entries:
 
-[ditaa]
+[ditaa, log-more-entries, svg]
 ----
                     0   1   2   3   4   5   6   7   8
                   -------------------------------------
@@ -95,7 +94,7 @@ We now have 8 log entries, but thus far only committed 6.
 
 Now the log is truncated at the last committed entry (Log.truncate(6)):
 
-[ditaa]
+[ditaa, log-truncated, svg]
 ----
                     6   7   8   9  10  11  12  13  14
                   -------------------------------------
@@ -115,7 +114,7 @@ Now the log is truncated at the last committed entry (Log.truncate(6)):
 
 Now a log entry H with index 9 is added:
 
-[ditaa]
+[ditaa, log-after-truncation, svg]
 ----
                     6   7   8   9  10  11  12  13  14
                   -------------------------------------

@@ -1,0 +1,4 @@
+# The unversioned ROOT component publishes its pages at the site root (the landing page).
+name: ROOT
+title: JGroups Raft
+version: ~

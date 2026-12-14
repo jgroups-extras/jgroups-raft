@@ -1,7 +1,6 @@
 = Binary Serialization Design
 :author: José Bolina
 :description: The design and implementation of the custom binary serialization system.
-:homepage: https://jgroups-extras.github.io/jgroups-raft
 :sectnums:
 
 This document describes the custom binary serialization system introduced in jgroups-raft 2.0.
@@ -180,7 +179,7 @@ serializer.serialize(out, largeSnapshot);
 
 The following diagram illustrates the serialization flow:
 
-[ditaa]
+[ditaa, serialization-components, svg]
 ----
 +-----------------------------+
 |          User Code          |
@@ -572,4 +571,4 @@ The system supports all common Java types out-of-the-box and provides a straight
 [bibliography]
 == References
 
-* [[[raft,1]]] Ongaro, D., &amp; Ousterhout, J. (2014). In search of an understandable consensus algorithm. USENIX Annual Technical Conference.
+* [[[raft-paper-serialization,1]]] Ongaro, D., &amp; Ousterhout, J. (2014). In search of an understandable consensus algorithm. USENIX Annual Technical Conference.

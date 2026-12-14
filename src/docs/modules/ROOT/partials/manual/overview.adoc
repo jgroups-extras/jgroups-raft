@@ -54,7 +54,7 @@ The architecture of jgroups-raft is shown below.
 
 [[ArchitectureFig]]
 .The architecture of jgroups-raft.
-[ditaa, format="svg"]
+[ditaa, manual-architecture, svg]
 ----
      +----------------+
      |                |

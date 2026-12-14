@@ -1,10 +1,6 @@
 = JGroups Raft CLI
 :author: Jose Bolina <jbolina@redhat.com>
-:toc2:
 :toclevels: 3
-:icons:
-:homepage: https://jgroups-extras.github.io/jgroups-raft/cli/index.html
-:source-highlighter: pygments
 :sectnums:
 
 
@@ -26,10 +22,10 @@ This manual is organized into the following sections:
 José Bolina, Brasil 2026
 
 
-include::./overview.adoc[Overview]
+include::{cli-dir}/overview.adoc[Overview]
 
-include::./monitoring-commands.adoc[Monitoring commands]
+include::{cli-dir}/monitoring-commands.adoc[Monitoring commands]
 
-include::./management-commands.adoc[Management commands]
+include::{cli-dir}/management-commands.adoc[Management commands]
 
-include::./log-commands.adoc[Log commands]
+include::{cli-dir}/log-commands.adoc[Log commands]

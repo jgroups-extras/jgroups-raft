@@ -1,6 +1,5 @@
 = Handling of AppendEntries messages
 :description: How the leader replicates its log with AppendEntries requests, and how it handles the responses.
-:homepage: https://jgroups-extras.github.io/jgroups-raft
 :sectnums:
 
 == State

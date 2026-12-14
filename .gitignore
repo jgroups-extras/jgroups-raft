@@ -17,12 +17,7 @@ atlassian*
 keystore/
 tmp/
 bla*.java
-src/docs/manual/target
-doc/manual/*.css
-src/docs/manual/build/*
-doc/manual/*.tmp
-src/docs/manual/*-generated.adoc
-doc/tutorial/target
+node_modules/
 conf/MANIFEST.MF
 target/
 lib/

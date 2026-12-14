@@ -1,6 +1,5 @@
 = Architecture
 :description: How the JGroups Raft components fit together.
-:homepage: https://jgroups-extras.github.io/jgroups-raft
 :sectnums:
 
 JGroups Raft has two layers.
@@ -12,7 +11,7 @@ The protocol layer (`org.jgroups.protocols.raft`) is a set of JGroups protocols 
 
 The default stack (`raft.xml`), top to bottom, with the Raft protocols only:
 
-[ditaa]
+[ditaa, design-protocol-stack, svg]
 ----
 +--------------------------+
 | JGroupsRaft / RaftHandle |                   application

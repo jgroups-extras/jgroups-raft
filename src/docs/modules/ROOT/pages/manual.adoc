@@ -1,0 +1,40 @@
+= Distributed consensus with JGroups Raft
+:author: Bela Ban <belaban@yahoo.com>
+:toclevels: 3
+
+&copy; Red Hat 2014 – 2025
+
+This document is licensed under the
+http://creativecommons.org/licenses/by-sa/3.0/us/legalcode["Creative Commons Attribution-ShareAlike (CC-BY-SA) 3.0"]
+license.
+
+
+This is the JGroups Raft manual. It provides information about
+
+* Design and architecture
+* Configuration and use
+
+of jgroups-raft.
+
+Bela Ban, Kreuzlingen Switzerland 2017
+
+
+include::{manual-dir}/overview.adoc[Overview]
+
+include::{manual-dir}/using.adoc[Using jgroups-raft]
+
+include::{manual-dir}/blocks.adoc[Building blocks]
+
+include::{manual-dir}/log-integrity.adoc[Log Integrity and Recovery]
+
+include::{manual-dir}/tutorials/index.adoc[Tutorials]
+
+include::{manual-dir}/howto/index.adoc[How-to guides]
+
+include::{manual-dir}/reference/index.adoc[Reference]
+
+include::{manual-dir}/explanation/index.adoc[Explanation]
+
+include::{generated-dir}/protocols-generated.adoc[Protocol list]
+
+include::{manual-dir}/migration.adoc[Migration guide]

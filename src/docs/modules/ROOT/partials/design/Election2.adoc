@@ -1,7 +1,6 @@
 = ELECTION2 Design
 :author: José Bolina <jbolina@redhat.com>
 :description: The design of the ELECTION2 algorithm for leader election.
-:homepage: https://jgroups-extras.github.io/jgroups-raft
 :sectnums:
 
 `ELECTION2` is an alternative election algorithm.
@@ -26,7 +25,7 @@ However, there are corner cases in which the cluster does not recover after a pa
 On a more concrete example, playing with partially connected servers triggers the original issue with `ELECTION`.
 Initially, a fully connected cluster with the following settings:
 
-[ditaa]
+[ditaa, election2-connected, svg]
 ----
                                   [A](5)[A,B,C,D,E]
 
@@ -54,7 +53,7 @@ Initially, a fully connected cluster with the following settings:
 The current leader is node A, and the whole cluster has the same view __V~1~__=`[A](5)[A,B,C,D,E]`.
 After a network partition, we have a partially connected cluster with the following format:
 
-[ditaa]
+[ditaa, election2-partitioned, svg]
 ----
    +----------------------+
    |                      |
