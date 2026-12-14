@@ -1,0 +1,57 @@
+# Built by "mvn clean install -Pmanual" (see the frontend-maven-plugin in pom.xml).
+# Paths are relative to this file. start_path is relative to the repository root.
+antora:
+  extensions:
+  # Runs the generation steps configured under ext.collector in src/docs/antora.yml.
+  - '@antora/collector-extension'
+
+site:
+  title: JGroups Raft
+  url: https://jgroups-extras.github.io/jgroups-raft
+
+content:
+  sources:
+  # The landing page only comes from the current branch.
+  - url: ../../..
+    branches: [HEAD]
+    start_path: src/docs/site
+  # The documentation, one version per release branch. 1.1.x has no Antora docs and is not listed.
+  - url: ../../..
+    branches: [HEAD, '2.*.x']
+    start_path: src/docs
+
+ui:
+  bundle:
+    # Downloaded and verified by Maven (see the download-maven-plugin in pom.xml).
+    url: ../../../target/antora-ui/ui-bundle.zip
+  # Files added to or replacing those of the default UI.
+  supplemental_files:
+  # Syntax highlighting theme, taken from the highlight.js package.
+  # Pick another file from node_modules/highlight.js/styles/ to change it.
+  - path: css/highlight.css
+    contents: ./node_modules/highlight.js/styles/idea.css
+  - path: css/docs.css
+    contents: ./ui/css/docs.css
+  - path: css/home.css
+    contents: ./ui/css/home.css
+  - path: layouts/home.hbs
+    contents: ./ui/layouts/home.hbs
+  - path: partials/head-styles.hbs
+    contents: ./ui/partials/head-styles.hbs
+  - path: partials/header-content.hbs
+    contents: ./ui/partials/header-content.hbs
+  - path: partials/footer-content.hbs
+    contents: ./ui/partials/footer-content.hbs
+
+asciidoc:
+  extensions:
+  # Shows each [ditaa, <name>, svg] block as the SVG that Maven rendered for it.
+  - ./extensions/ditaa-image.js
+
+# Fails the build on any error level log.
+runtime:
+  log:
+    failure_level: error
+
+output:
+  dir: ../../../target/site

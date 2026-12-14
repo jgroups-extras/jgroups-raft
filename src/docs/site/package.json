@@ -1,0 +1,16 @@
+{
+  "private": true,
+  "description": "Builds the JGroups Raft website with Antora.",
+  "scripts": {
+    "site": "antora antora-playbook.yml"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "@antora/collector-extension": "1.0.3",
+    "antora": "3.2.3",
+    "highlight.js": "^11.9.0",
+    "pako": "^1.0.10"
+  }
+}

@@ -31,10 +31,10 @@ Style, naming and refactoring suggestions are Nit at most.
   package-private, `final` and `sealed`.
 
 ## Documentation and design
-Check whether the change affects the manual (`src/docs/manual/`), the CLI reference (`src/docs/cli/`)
-or a design document (`src/docs/design/`). If an affected document was not updated, report it and name
-the document. This finding does not count toward the Nit cap. Do not report missing docs for internal
-refactorings that change neither behavior nor design.
+Check whether the change affects the manual (`src/docs/modules/ROOT/partials/manual/`), the CLI reference
+(`src/docs/modules/ROOT/partials/cli/`) or a design document (`src/docs/modules/ROOT/partials/design/`).
+If an affected document was not updated, report it and name the document. This finding does not count toward the Nit cap.
+Do not report missing docs for internal refactorings that change neither behavior nor design.
 
 ## Cap the nits
 Report at most five Nits per review. If you found more, say "plus N similar items" in the summary.

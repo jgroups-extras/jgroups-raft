@@ -1,0 +1,56 @@
+/* Site palette, derived from the slate blue of jgroups.org (#525D76). */
+:root {
+  --jgr-dark: #2b3140;
+  --jgr-dark-hover: #3b4356;
+  --jgr-blue: #525d76;
+  --jgr-blue-hover: #3b4356;
+  --jgr-tint: #eef0f4;
+  --jgr-border: #d5d9e2;
+  --jgr-muted-on-dark: #c9cfdb;
+}
+
+/* Navbar: dark slate instead of the default near-black. */
+.navbar {
+  background: var(--jgr-dark);
+}
+
+@media screen and (min-width: 1024px) {
+  .navbar-end > a.navbar-item {
+    color: #fff;
+  }
+
+  .navbar-end > a.navbar-item:hover {
+    background: var(--jgr-dark-hover);
+    color: #fff;
+  }
+}
+
+/* Links and highlights: JGroups slate blue instead of the default bright blue. */
+.doc a {
+  color: var(--jgr-blue);
+}
+
+.doc a:hover {
+  color: var(--jgr-blue-hover);
+  text-decoration: underline;
+}
+
+.toc .toc-menu a:hover {
+  color: var(--jgr-blue);
+}
+
+.toc .toc-menu a.is-active {
+  border-left-color: var(--jgr-blue);
+}
+
+.nav-menu .is-current-page > .nav-link {
+  color: var(--jgr-blue);
+}
+
+/* Center the documentation and its table of contents in the space right of the navigation.
+   The default UI places them at the left and leaves the free space at the right. */
+@media screen and (min-width: 1024px) {
+  main > .content {
+    justify-content: center;
+  }
+}

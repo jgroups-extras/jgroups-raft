@@ -1,7 +1,6 @@
 = Election based on JGroups views
 :author: Bela Ban
 :description: The design of the ELECTION algorithm for leader election.
-:homepage: https://jgroups-extras.github.io/jgroups-raft
 :sectnums:
 
 

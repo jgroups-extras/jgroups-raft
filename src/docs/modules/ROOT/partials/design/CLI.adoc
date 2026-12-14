@@ -1,7 +1,6 @@
 = JGroups Raft CLI Design
 :author: José Bolina <jbolina@redhat.com>
 :description: The design document of the JGroups Raft CLI.
-:homepage: https://jgroups-extras.github.io/jgroups-raft
 :sectnums:
 
 == Motivation & Problem Statement

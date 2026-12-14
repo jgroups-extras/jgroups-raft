@@ -1,7 +1,6 @@
 = Learner Nodes
 :author: José Bolina <jbolina@redhat.com>
 :description: Documents the design of learner nodes in Raft.
-:homepage: https://jgroups-extras.github.io/jgroups-raft
 
 [abstract]
 --

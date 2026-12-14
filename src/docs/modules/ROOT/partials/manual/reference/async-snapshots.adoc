@@ -83,7 +83,7 @@ The approximate memory footprint per active snapshot transfer on each side is ro
 
 [[SnapshotCreationFig]]
 .Async snapshot creation sequence.
-[ditaa, format="svg"]
+[ditaa, async-snapshot-creation, svg]
 ----
   Event loop                         Background thread
   ----------                         -----------------

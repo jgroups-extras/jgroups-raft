@@ -47,44 +47,37 @@ public class PropsToAsciidoc {
 
     protected static final String ROOT_PACKAGE="org.jgroups";
 
-    public static void main(String[] args) {
-        if (args.length != 1) {
-            help();
-            System.err.println("args[0]=" + args[0]);
-            return;
-        }
+    public static void main(String[] args) throws Exception {
+        if (args.length < 1 || args.length > 2)
+            throw new IllegalArgumentException("Usage: PropsToAsciidoc <path to protocols-template.adoc file> [<output file>]");
+
         String prot_file = args[0];
-        String temp_file = prot_file.replace("template", "generated");
+        // Without an output path, the file is written next to the template, with "template" replaced by "generated".
+        String temp_file = args.length == 2 ? args[1] : prot_file.replace("template", "generated");
 
-        try {
-            // first copy protocols-template.adoc file into protocols-template.adoc.xml
-            File f = new File(temp_file);
-            copy(new FileReader(prot_file, StandardCharsets.UTF_8), new FileWriter(f, StandardCharsets.UTF_8));
+        // first copy protocols-template.adoc file into protocols-template.adoc.xml
+        File f = new File(temp_file);
+        File outputDir = f.getAbsoluteFile().getParentFile();
+        if (outputDir != null)
+            outputDir.mkdirs();
+        copy(new FileReader(prot_file, StandardCharsets.UTF_8), new FileWriter(f, StandardCharsets.UTF_8));
 
-            ClassLoader cl=Thread.currentThread().getContextClassLoader();
-            Set<Class<?>> classes=Util.findClassesAssignableFrom("org.jgroups.protocols.raft", Protocol.class, cl);
-            // classes.addAll(Util.findClassesAssignableFrom("org.jgroups.protocols.pbcast",Protocol.class));
-            Properties props = new Properties();
-            for(Class<?> clazz: classes)
-                convertClassToAsciidocTable(props, clazz, null);
+        ClassLoader cl=Thread.currentThread().getContextClassLoader();
+        Set<Class<?>> classes=Util.findClassesAssignableFrom("org.jgroups.protocols.raft", Protocol.class, cl);
+        // classes.addAll(Util.findClassesAssignableFrom("org.jgroups.protocols.pbcast",Protocol.class));
+        Properties props = new Properties();
+        for(Class<?> clazz: classes)
+            convertClassToAsciidocTable(props, clazz, null);
 
-            try(InputStream in=new FileInputStream(prot_file); OutputStream out=new FileOutputStream(temp_file)) {
-                replaceVariables(in, out, props);
-            }
-
-            props=new Properties();
-            List<Class<?>> unsupportedClasses = Util.findClassesAnnotatedWith("org.jgroups.protocols.raft",Unsupported.class);
-            convertUnsupportedToAsciidocTable(props,unsupportedClasses,"Unsupported");
-            List<Class<?>> experimentalClasses = Util.findClassesAnnotatedWith("org.jgroups.protocols.raft", Experimental.class);
-            convertUnsupportedToAsciidocTable(props,experimentalClasses,"Experimental");
-
-        } catch (Exception e) {
-            e.printStackTrace();
+        try(InputStream in=new FileInputStream(prot_file); OutputStream out=new FileOutputStream(temp_file)) {
+            replaceVariables(in, out, props);
         }
-    }
 
-    static void help() {
-        System.out.println("PropsToAsciidoc <path to protocols-template.adoc file>");
+        props=new Properties();
+        List<Class<?>> unsupportedClasses = Util.findClassesAnnotatedWith("org.jgroups.protocols.raft",Unsupported.class);
+        convertUnsupportedToAsciidocTable(props,unsupportedClasses,"Unsupported");
+        List<Class<?>> experimentalClasses = Util.findClassesAnnotatedWith("org.jgroups.protocols.raft", Experimental.class);
+        convertUnsupportedToAsciidocTable(props,experimentalClasses,"Experimental");
     }
 
 
@@ -221,60 +214,55 @@ public class PropsToAsciidoc {
      * Escaped values of the form \${PROT} are not looked up and the value without the backslash will be written
      * to the output stream.
      */
-    protected static void replaceVariables(InputStream in, OutputStream out, Properties p) {
+    protected static void replaceVariables(InputStream in, OutputStream out, Properties p) throws IOException {
         boolean looping=true;
         while(looping) {
-            try {
-                int ch=in.read(), n1, n2;
-                if(ch == -1)
-                    break;
-                switch(ch) {
-                    case '\\':
-                        n1=in.read();
-                        n2=in.read();
-                        if(n1 == -1 || n2 == -1) {
-                            looping=false;
-                            if(n1 != -1)
-                                out.write(n1);
-                            break;
-                        }
-
-                        if(n1 == '$' && n2 == '{') {
-                            String s=readUntilBracket(in);
-                            out.write(n1);
-                            out.write(n2);
-                            out.write(s.getBytes(StandardCharsets.UTF_8));
-                            out.write('}');
-                        }
-                        else {
-                            out.write(ch);
-                            out.write(n1);
-                            out.write(n2);
-                        }
-                        break;
-                    case '$':
-                        n1=in.read();
-                        if(n1 == -1) {
-                            out.write(ch);
-                            looping=false;
-                        }
-                        else {
-                            if(n1 == '{') {
-                                String s=readUntilBracket(in);
-                                writeVarToStream(s, p, out);
-                            }
-                            else {
-                                out.write(ch);
-                                out.write(n1);
-                            }
-                        }
-                        break;
-                    default:
-                        out.write(ch);
-                }
-            }
-            catch(IOException e) {
+            int ch=in.read(), n1, n2;
+            if(ch == -1)
                 break;
+            switch(ch) {
+                case '\\':
+                    n1=in.read();
+                    n2=in.read();
+                    if(n1 == -1 || n2 == -1) {
+                        looping=false;
+                        if(n1 != -1)
+                            out.write(n1);
+                        break;
+                    }
+
+                    if(n1 == '$' && n2 == '{') {
+                        String s=readUntilBracket(in);
+                        out.write(n1);
+                        out.write(n2);
+                        out.write(s.getBytes(StandardCharsets.UTF_8));
+                        out.write('}');
+                    }
+                    else {
+                        out.write(ch);
+                        out.write(n1);
+                        out.write(n2);
+                    }
+                    break;
+                case '$':
+                    n1=in.read();
+                    if(n1 == -1) {
+                        out.write(ch);
+                        looping=false;
+                    }
+                    else {
+                        if(n1 == '{') {
+                            String s=readUntilBracket(in);
+                            writeVarToStream(s, p, out);
+                        }
+                        else {
+                            out.write(ch);
+                            out.write(n1);
+                        }
+                    }
+                    break;
+                default:
+                    out.write(ch);
             }
         }
         Util.close(in, out);

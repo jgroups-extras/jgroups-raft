@@ -31,18 +31,20 @@ Until 2.0.0.Final is released, wire, log, snapshot and API changes may break com
 From 2.0.0.Final on, compatibility is required.
 
 ## Documentation and design
-All documentation is AsciiDoc under `src/docs/`:
-- `src/docs/design/` -- one design document per component (election, append entries, log, log integrity,
+All documentation is AsciiDoc under `src/docs/`, laid out as an Antora component (`src/docs/antora.yml`).
+Each book is one page in `src/docs/modules/ROOT/pages/` that includes its chapters from `partials/`:
+- `partials/design/` -- one design document per component (election, append entries, log, log integrity,
   serialization, learners, CLI, schema validation). Read the relevant one before changing a component;
   it explains the decisions behind the current behavior.
-- `src/docs/manual/` -- the user manual, split into tutorials, how-to guides, reference and explanation.
-  `protocols-generated.adoc` is generated from protocol properties; do not edit it.
-- `src/docs/cli/` -- CLI command reference.
+- `partials/manual/` -- the user manual, split into tutorials, how-to guides, reference and explanation.
+  The protocol list is generated from `protocols-template.adoc` and the protocol properties at build time.
+- `partials/cli/` -- CLI command reference.
+- `src/docs/site/` -- the website landing page and the Antora setup.
 
 A change is complete only when the documents it affects are updated in the same PR:
 - behavior, configuration or public API visible to users -> the manual (and the CLI reference for CLI changes);
 - changes to how a component works internally -> its design document;
-- a new component -> a new design document, included from `src/docs/design/index.adoc`.
+- a new component -> a new design document, included from `src/docs/modules/ROOT/pages/design.adoc`.
 
 ## Reviewing
 When reviewing pull requests, read and follow REVIEW.md.

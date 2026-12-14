@@ -1,7 +1,6 @@
 = Log Integrity and Failure Handling
 :author: José Bolina <jbolina@redhat.com>
 :description: Design of the log integrity checks, degraded state, and file format versioning.
-:homepage: https://jgroups-extras.github.io/jgroups-raft
 :sectnums:
 
 [abstract]
