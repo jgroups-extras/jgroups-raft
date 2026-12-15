@@ -22,7 +22,6 @@ import org.jgroups.raft.util.TimeService;
 import org.jgroups.raft.util.Utils;
 import org.jgroups.stack.Protocol;
 import org.jgroups.util.MessageBatch;
-import org.jgroups.util.ResponseCollector;
 import org.jgroups.util.Tuple;
 
 import java.time.Duration;
@@ -61,20 +60,20 @@ public abstract class BaseElection extends Protocol {
         RaftClassConfigurator.initialize();
     }
 
+    @Property(description = "Max time (ms) to wait for vote responses", type = AttributeType.TIME)
+    protected long vote_timeout = 600;
+
     protected RAFT raft;
 
     private final Object lock = new Object();
     private final ElectionRunner voting_thread = new ElectionRunner("voting-thread", this::runVotingProcess);
-    private final ResponseCollector<VoteResponse> votes = new ResponseCollector<>();
+    private final Ballot ballot = new Ballot(this::sendVoteRequest, () -> vote_timeout);
     private volatile boolean stopVoting;
 
     private ElectionProtocolMetrics metrics;
     private volatile long electionStartNanos;
     private volatile Instant electionStart;
     private volatile Instant electionEnd;
-
-    @Property(description = "Max time (ms) to wait for vote responses", type = AttributeType.TIME)
-    protected long vote_timeout = 600;
 
     @ManagedAttribute(description = "Number of voting rounds initiated by the coordinator")
     protected int num_voting_rounds;
@@ -107,10 +106,6 @@ public abstract class BaseElection extends Protocol {
         raft = r;
         return this;
     }
-
-    public ResponseCollector<VoteResponse> getVotes() {
-        return votes;
-    } // use for testing only!
 
     @ManagedAttribute(description = "Is the voting thread (only on the coordinator) running?")
     public boolean isVotingThreadRunning() {
@@ -179,6 +174,9 @@ public abstract class BaseElection extends Protocol {
     @Override
     public void stop() {
         stopVotingThreadInternal();
+        // The voting thread may be waiting for votes.
+        // Cancelling ends its round without a leader.
+        ballot.cancel();
         if (raft != null)
             raft.setLeaderAndTerm(null);
         this.view = null;
@@ -369,15 +367,27 @@ public abstract class BaseElection extends Protocol {
     }
 
     private void handleVoteResponse(Message msg, VoteResponse hdr) {
-        votes.add(msg.src(), hdr);
+        ballot.add(msg.src(), hdr);
     }
 
-    protected Address determineLeader(Address exclude) {
+    /**
+     * Picks the leader among the view members that voted.
+     *
+     * <p>
+     * The leader is the voter with the most up-to-date log. Among equally up-to-date voters, the first in the view
+     * wins. When the excluded member is the most up-to-date, an equally up-to-date voter is picked instead.
+     * </p>
+     *
+     * @param votes The votes of the round, by voter.
+     * @param exclude A member to avoid electing, or <code>null</code>.
+     * @return The leader, or <code>null</code> when no view member voted or the excluded member is strictly more
+     *         up-to-date than every other voter.
+     */
+    protected Address determineLeader(Map<Address, VoteResponse> votes, Address exclude) {
         Address leader = null;
         VoteResponse highest = null;
-        Map<Address, VoteResponse> results = votes.getResults();
         for (Address mbr : view.getMembersRaw()) {
-            VoteResponse rsp = results.get(mbr);
+            VoteResponse rsp = votes.get(mbr);
             if (rsp == null)
                 continue;
             if (highest == null || rsp.compareTo(highest) > 0) {
@@ -393,7 +403,7 @@ public abstract class BaseElection extends Protocol {
             for (Address mbr : view.getMembersRaw()) {
                 if (Objects.equals(mbr, exclude))
                     continue;
-                VoteResponse rsp = results.get(mbr);
+                VoteResponse rsp = votes.get(mbr);
                 if (rsp != null && rsp.compareTo(highest) == 0)
                     return mbr;
             }
@@ -469,20 +479,18 @@ public abstract class BaseElection extends Protocol {
         }
 
         long new_term = raft.createNewTerm();
-        votes.reset(electorate);
         num_voting_rounds++;
 
         TimeService time = raft.timeService();
         long start = time.nanos();
-        sendVoteRequest(new_term);
 
         // wait for responses from all members or for vote_timeout ms, whichever happens first:
-        votes.waitForAllResponses(vote_timeout);
+        Map<Address, VoteResponse> votes = ballot.collect(new_term, electorate);
         long duration = TimeUnit.NANOSECONDS.toMillis(time.interval(start));
 
         int majority = raft.majority();
-        if (votes.numberOfValidResponses() >= majority) {
-            Address leader = determineLeader(exclude);
+        if (votes.size() >= majority) {
+            Address leader = determineLeader(votes, exclude);
 
             // The excluded node has the highest term/index.
             // Do not elect a less up-to-date node, instead we retry the round.
@@ -494,7 +502,7 @@ public abstract class BaseElection extends Protocol {
             }
 
             log.trace("%s: collected votes from %s in %d ms (majority=%d) -> leader is %s (new_term=%d)",
-                    local_addr, votes.getResults(), duration, majority, leader, new_term);
+                    local_addr, votes, duration, majority, leader, new_term);
 
             // Set as leader locally before sending the message.
             // This should avoid any concurrent joiners. See: https://github.com/jgroups-extras/jgroups-raft/issues/253
@@ -531,7 +539,7 @@ public abstract class BaseElection extends Protocol {
             stopVoting = false;
         } else if (log.isTraceEnabled())
             log.trace("%s: collected votes from %s in %d ms (majority=%d); starting another voting round",
-                    local_addr, votes.getValidResults(), duration, majority);
+                    local_addr, votes, duration, majority);
     }
 
     private Collection<Address> filterToRaftMembers(Address... allMembers) {
@@ -680,6 +688,5 @@ public abstract class BaseElection extends Protocol {
     private void stopVotingThreadInternal() {
         log.debug("%s: stopping the voting thread", local_addr);
         voting_thread.stop();
-        votes.reset();
     }
 }

@@ -6,16 +6,18 @@ import org.jgroups.Address;
 import org.jgroups.Global;
 import org.jgroups.View;
 import org.jgroups.protocols.raft.ELECTION;
-import org.jgroups.util.ResponseCollector;
 import org.jgroups.util.UUID;
+
+import java.util.HashMap;
+import java.util.Map;
 
 import org.testng.annotations.Test;
 
 /**
- * Tests for {@link BaseElection#determineLeader(Address)} exclusion logic.
+ * Tests for {@link BaseElection#determineLeader(Map, Address)} exclusion logic.
  *
  * <p>
- * Uses a standalone {@link ELECTION} instance with manually configured view and votes
+ * Uses a standalone {@link ELECTION} instance with a manually configured view and votes
  * to verify the runner-up selection when the highest node is excluded.
  * </p>
  */
@@ -31,9 +33,8 @@ public class DetermineLeaderExclusionTest {
      */
     public void testNoExclusion() {
         ELECTION election = createElection(a, b, c);
-        addVotes(election, 1, 10);
 
-        Address leader = election.determineLeader(null);
+        Address leader = election.determineLeader(sameVotes(1, 10, a, b, c), null);
         // All tie, first in view wins.
         assertThat(leader).isEqualTo(a);
     }
@@ -43,10 +44,9 @@ public class DetermineLeaderExclusionTest {
      */
     public void testExcludedNodeTiesReturnsRunnerUp() {
         ELECTION election = createElection(a, b, c);
-        addVotes(election, 1, 10);
 
         // Exclude A (first in view, would normally win the tie).
-        Address leader = election.determineLeader(a);
+        Address leader = election.determineLeader(sameVotes(1, 10, a, b, c), a);
         assertThat(leader).isEqualTo(b);
     }
 
@@ -55,15 +55,14 @@ public class DetermineLeaderExclusionTest {
      */
     public void testExcludedNodeStrictlyAheadReturnsNull() {
         ELECTION election = createElection(a, b, c);
-        ResponseCollector<VoteResponse> votes = election.getVotes();
-        votes.reset(a, b, c);
 
         // A has a longer log than B and C.
-        votes.add(a, new VoteResponse(1, 1, 20));
-        votes.add(b, new VoteResponse(1, 1, 10));
-        votes.add(c, new VoteResponse(1, 1, 10));
+        Map<Address, VoteResponse> votes = Map.of(
+                a, new VoteResponse(1, 1, 20),
+                b, new VoteResponse(1, 1, 10),
+                c, new VoteResponse(1, 1, 10));
 
-        Address leader = election.determineLeader(a);
+        Address leader = election.determineLeader(votes, a);
         assertThat(leader).isNull();
     }
 
@@ -72,16 +71,15 @@ public class DetermineLeaderExclusionTest {
      */
     public void testExcludedNodeNotHighest() {
         ELECTION election = createElection(a, b, c);
-        ResponseCollector<VoteResponse> votes = election.getVotes();
-        votes.reset(a, b, c);
 
         // C has the highest log.
-        votes.add(a, new VoteResponse(1, 1, 5));
-        votes.add(b, new VoteResponse(1, 1, 5));
-        votes.add(c, new VoteResponse(1, 1, 20));
+        Map<Address, VoteResponse> votes = Map.of(
+                a, new VoteResponse(1, 1, 5),
+                b, new VoteResponse(1, 1, 5),
+                c, new VoteResponse(1, 1, 20));
 
         // Exclude A, but C is highest -- A exclusion is irrelevant.
-        Address leader = election.determineLeader(a);
+        Address leader = election.determineLeader(votes, a);
         assertThat(leader).isEqualTo(c);
     }
 
@@ -90,15 +88,14 @@ public class DetermineLeaderExclusionTest {
      */
     public void testExcludedNodeHigherTermReturnsNull() {
         ELECTION election = createElection(a, b, c);
-        ResponseCollector<VoteResponse> votes = election.getVotes();
-        votes.reset(a, b, c);
 
         // A has higher term but lower index.
-        votes.add(a, new VoteResponse(1, 2, 5));
-        votes.add(b, new VoteResponse(1, 1, 100));
-        votes.add(c, new VoteResponse(1, 1, 100));
+        Map<Address, VoteResponse> votes = Map.of(
+                a, new VoteResponse(1, 2, 5),
+                b, new VoteResponse(1, 1, 100),
+                c, new VoteResponse(1, 1, 100));
 
-        Address leader = election.determineLeader(a);
+        Address leader = election.determineLeader(votes, a);
         assertThat(leader).isNull();
     }
 
@@ -107,9 +104,8 @@ public class DetermineLeaderExclusionTest {
      */
     public void testTwoNodesExcludedTies() {
         ELECTION election = createElection(a, b);
-        addVotes(election, 1, 10, a, b);
 
-        Address leader = election.determineLeader(a);
+        Address leader = election.determineLeader(sameVotes(1, 10, a, b), a);
         assertThat(leader).isEqualTo(b);
     }
 
@@ -118,32 +114,36 @@ public class DetermineLeaderExclusionTest {
      */
     public void testMissingVote() {
         ELECTION election = createElection(a, b, c);
-        ResponseCollector<VoteResponse> votes = election.getVotes();
-        votes.reset(a, b, c);
 
         // C did not respond.
-        votes.add(a, new VoteResponse(1, 1, 10));
-        votes.add(b, new VoteResponse(1, 1, 10));
-
-        Address leader = election.determineLeader(a);
+        Address leader = election.determineLeader(sameVotes(1, 10, a, b), a);
         assertThat(leader).isEqualTo(b);
     }
 
-    private ELECTION createElection(Address... members) {
+    /**
+     * Creates an election whose view holds the members, in order.
+     *
+     * @param members The view members, the first one as coordinator.
+     * @return The election.
+     */
+    private static ELECTION createElection(Address... members) {
         ELECTION election = new ELECTION();
         election.view = View.create(members[0], 1, members);
         return election;
     }
 
-    private void addVotes(ELECTION election, long term, long index) {
-        addVotes(election, term, index, a, b, c);
-    }
-
-    private void addVotes(ELECTION election, long term, long index, Address... members) {
-        ResponseCollector<VoteResponse> votes = election.getVotes();
-        votes.reset(members);
-        for (Address mbr : members) {
-            votes.add(mbr, new VoteResponse(1, term, index));
-        }
+    /**
+     * Creates the votes of members with identical logs.
+     *
+     * @param lastLogTerm The term of every voter's last log entry.
+     * @param lastLogIndex The index of every voter's last log entry.
+     * @param voters The members that voted.
+     * @return The votes, by voter.
+     */
+    private static Map<Address, VoteResponse> sameVotes(long lastLogTerm, long lastLogIndex, Address... voters) {
+        Map<Address, VoteResponse> votes = new HashMap<>();
+        for (Address voter : voters)
+            votes.put(voter, new VoteResponse(1, lastLogTerm, lastLogIndex));
+        return votes;
     }
 }

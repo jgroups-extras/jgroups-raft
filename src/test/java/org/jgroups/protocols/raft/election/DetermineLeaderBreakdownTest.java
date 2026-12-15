@@ -17,6 +17,7 @@ import org.jgroups.raft.tests.harness.CheckPoint;
 import org.jgroups.raft.tests.harness.RaftAssertion;
 
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.BooleanSupplier;
@@ -178,11 +179,11 @@ public class DetermineLeaderBreakdownTest extends BaseRaftElectionTest.ClusterBa
         }
 
         @Override
-        protected Address determineLeader(Address exclude) {
+        protected Address determineLeader(Map<Address, VoteResponse> votes, Address exclude) {
             checkPoint.trigger(String.format("%s_DETERMINE_IN", raft.raftId()));
             checkPoint.uncheckedAwaitStrict(String.format("%s_DETERMINE_IN_CONTINUE", raft.raftId()), 10, TimeUnit.SECONDS);
 
-            Address a = super.determineLeader(exclude);
+            Address a = super.determineLeader(votes, exclude);
 
             checkPoint.trigger(String.format("%s_DETERMINE_OUT", raft.raftId()));
             while (true) {

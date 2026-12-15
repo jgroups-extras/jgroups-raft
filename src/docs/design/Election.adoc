@@ -107,7 +107,8 @@ Dropped requests get no response at all; the coordinator counts only the respons
 
 (on coordinator)
 
-* Add the response to the votes of the current round; the voting thread evaluates them (see above)
+* If the response's term is not the term of the current round -> drop the response (it is from an earlier round)
+* Otherwise add the response to the votes of the current round; the voting thread evaluates them (see above)
 
 
 === On reception of LeaderElected(leader,term) message

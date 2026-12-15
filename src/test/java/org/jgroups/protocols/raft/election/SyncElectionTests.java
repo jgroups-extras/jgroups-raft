@@ -22,12 +22,12 @@ import org.jgroups.raft.testfwk.RaftCluster;
 import org.jgroups.raft.testfwk.RaftNode;
 import org.jgroups.raft.testfwk.RaftTestUtils;
 import org.jgroups.raft.tests.harness.BaseRaftElectionTest;
-import org.jgroups.util.ResponseCollector;
 
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
@@ -285,52 +285,47 @@ public class SyncElectionTests extends BaseRaftElectionTest.ClusterBased<RaftClu
         BaseElection[] elections = elections();
         Address a = address(0), b = address(1), c = address(2);
 
-        ResponseCollector<VoteResponse> votes_a=elections[0].getVotes(), votes_b=elections[1].getVotes();
-        votes_a.reset(a,b,c);
-        votes_b.reset(a,b,c);
+        // Records the member each vote from C goes to.
+        // The interceptor only observes and never holds a message.
+        List<Address> votesFromC = new CopyOnWriteArrayList<>();
+        cluster.addCommandInterceptor(m -> {
+            if (Objects.equals(m.src(), c) && m.getHeader(elections[2].getId()) instanceof VoteResponse)
+                votesFromC.add(m.dest());
+            return false;
+        });
 
         LOGGER.info("-- A and B: sending VoteRequests to C");
-        long term_a=raft(0).createNewTerm();
-        long term_b=raft(1).createNewTerm();
-        elections[0].down(new EmptyMessage(c).putHeader(elections[0].getId(), new VoteRequest(term_a)));
-        elections[1].down(new EmptyMessage(c).putHeader(elections[1].getId(), new VoteRequest(term_b)));
+        long termA = raft(0).createNewTerm();
+        long termB = raft(1).createNewTerm();
+        assertThat(termA).isEqualTo(termB);
+        requestVote(elections[0], c, termA);
+        requestVote(elections[1], c, termB);
+        assertThat(votesFromC)
+                .as("C votes only once in term %d, for the first request (Raft $3.4)", termA)
+                .containsExactly(a);
 
-        LOGGER.info("A: vote responses in term {}: {}", term_a, votes_a);
-        LOGGER.info("B: vote responses in term {}: {}", term_b, votes_b);
-        int total_rsps=votes_a.numberOfValidResponses() + votes_b.numberOfValidResponses();
-        assertThat(total_rsps)
-                .as("A and B both received a vote response from C; this is invalid (Raft $3.4)")
-                .isLessThanOrEqualTo(1);
+        // C's current term is already higher.
+        requestVote(elections[1], c, termB - 1);
+        assertThat(votesFromC).as("C drops a request for a lower term").containsExactly(a);
 
-        // VoteRequest(term=0): will be dropped by C as C's current_term is 1
-        term_b--;
-        LOGGER.info("-- B: sending VoteRequest to C (term={})", term_b);
-        elections[1].down(new EmptyMessage(c).putHeader(elections[1].getId(), new VoteRequest(term_b)));
-        LOGGER.info("B: vote responses in term {}: {}", term_b, votes_b);
-        total_rsps=votes_b.numberOfValidResponses();
-        assertThat(total_rsps)
-                .as("B should have received no vote response from C")
-                .isZero();
+        // C already voted for A in this term.
+        requestVote(elections[1], c, termB);
+        assertThat(votesFromC).as("C drops a second request in the same term").containsExactly(a);
 
-        // VoteRequest(term=1): will be dropped by C as C already voted (for A) in term 1
-        term_b++;
-        LOGGER.info("-- B: sending VoteRequest to C (term={})", term_b);
-        elections[1].down(new EmptyMessage(c).putHeader(elections[1].getId(), new VoteRequest(term_b)));
-        LOGGER.info("B: vote responses in term {}: {}", term_b, votes_b);
-        total_rsps=votes_b.numberOfValidResponses();
-        assertThat(total_rsps)
-                .as("B should have received no vote response from C")
-                .isZero();
+        // C did not vote yet in the new term.
+        requestVote(elections[1], c, termB + 1);
+        assertThat(votesFromC).as("C votes for B in a new term").containsExactly(a, b);
+    }
 
-        // VoteRequest(term=2): C will vote for B, as term=2 is new, and C hasn't yet voted for anyone in term 2
-        term_b++;
-        LOGGER.info("-- B: sending VoteRequest to C (term={})", term_b);
-        elections[1].down(new EmptyMessage(c).putHeader(elections[1].getId(), new VoteRequest(term_b)));
-        LOGGER.info("B: vote responses in term {}: {}", term_b, votes_b);
-        total_rsps=votes_b.numberOfValidResponses();
-        assertThat(total_rsps)
-                .as("B should have received a vote response from C")
-                .isLessThanOrEqualTo(1);
+    /**
+     * Sends a vote request in the term to a single member.
+     *
+     * @param candidate The election sending the request.
+     * @param voter The member asked to vote.
+     * @param term The term of the request.
+     */
+    private static void requestVote(BaseElection candidate, Address voter, long term) {
+        candidate.down(new EmptyMessage(voter).putHeader(candidate.getId(), new VoteRequest(term)));
     }
 
     public void testIncreasingTermForgetOldLeader(Class<?> ignore) throws Exception {
