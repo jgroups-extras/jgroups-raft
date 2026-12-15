@@ -186,6 +186,11 @@ public abstract class BaseElection extends Protocol {
     public Object down(Event evt) {
         switch (evt.getType()) {
             case Event.DISCONNECT:
+                // A leaving member must not run voting rounds.
+                // Otherwise, its voting thread sees the leader cleared and starts a round in a higher term.
+                // That round's vote requests demote the leader.
+                stopVotingThreadInternal();
+                ballot.cancel();
                 raft.setLeaderAndTerm(null);
                 break;
             case Event.VIEW_CHANGE:
