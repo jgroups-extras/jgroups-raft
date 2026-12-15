@@ -59,9 +59,10 @@ public class PartialConnectivityTest extends BaseRaftElectionTest.ClusterBased<P
         assertThat(raft(4).leader()).as("leader should be " + leader + ", but found " + raft(4).leader()).isEqualTo(leader);
 
         for (RaftNode n : nodes()) {
-            assertThat(n.election().isVotingThreadRunning())
+            // The voting thread stops on its own once it sees the majority was lost.
+            assertThat(eventually(() -> !n.election().isVotingThreadRunning(), 5, TimeUnit.SECONDS))
                     .as("election thread should not be running in " + n)
-                    .isFalse();
+                    .isTrue();
         }
 
         // Node `E` is the new view coordinator and still trusts the leader that stepped down.
