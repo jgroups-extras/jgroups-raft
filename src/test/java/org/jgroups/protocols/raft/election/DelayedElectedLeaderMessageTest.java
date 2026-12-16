@@ -80,12 +80,12 @@ public class DelayedElectedLeaderMessageTest extends BaseRaftElectionTest.Cluste
         View v2 = createView(viewId++, 0, 1);
         cluster.handleView(v2);
 
-        // Release the leader elected message.
-        // The node should not install the new leader.
+        // Release the announcement after the majority is lost, so no node installs the leader.
+        // The coordinator may still answer a request for the leader that it handled before the new view.
+        // Releasing everything and letting later messages through leaves no answer blocked.
+        // A late answer to C, D, or E is dropped because they left the cluster, and B ignores it because its view has no majority.
         LOGGER.info("-- release leader elected messages");
-        while (interceptor.numberOfBlockedMessages() > 0)
-            interceptor.releaseNext();
-        interceptor.assertNoBlockedMessages();
+        interceptor.releaseAll();
 
         // Make sure the leader stays null for the whole time.
         BooleanSupplier bs = () -> Arrays.stream(rafts())

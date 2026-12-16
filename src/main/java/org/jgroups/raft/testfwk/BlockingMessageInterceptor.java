@@ -49,6 +49,9 @@ public final class BlockingMessageInterceptor {
     @GuardedBy("this")
     private final Queue<Waiter> waiters;
 
+    @GuardedBy("this")
+    private boolean released;
+
     public BlockingMessageInterceptor(Predicate<Message> predicate) {
         this(predicate, false);
     }
@@ -105,7 +108,9 @@ public final class BlockingMessageInterceptor {
         assert !nonBlocking || onComplete != null : "Async operations need to pass runnable on complete";
         Waiter waiter = new Waiter(message, nonBlocking);
         synchronized (this) {
-            waiters.offer(waiter);
+            // After release, a message goes through as if released at once.
+            if (released) waiter.done();
+            else waiters.offer(waiter);
         }
 
         CompletableFuture<Void> cf = waiter.block();
@@ -141,6 +146,26 @@ public final class BlockingMessageInterceptor {
             throw new IllegalStateException("No blocked messages");
 
         waiter.done();
+    }
+
+    /**
+     * Releases every blocked message and stops blocking.
+     *
+     * <p>
+     * Messages sent afterwards go through without waiting, even when they match the predicate. Use it to end the
+     * interception when more matching messages may still be on the way, so none of them is left blocked.
+     * </p>
+     */
+    public void releaseAll() {
+        Queue<Waiter> pending;
+        synchronized (this) {
+            released = true;
+            pending = new ArrayDeque<>(waiters);
+            waiters.clear();
+        }
+
+        // Release outside the lock.
+        pending.forEach(Waiter::done);
     }
 
     /**
