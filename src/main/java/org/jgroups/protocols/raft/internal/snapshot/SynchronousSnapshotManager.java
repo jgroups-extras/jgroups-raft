@@ -89,7 +89,7 @@ final class SynchronousSnapshotManager implements SnapshotManager {
             data = snapshot.readAllBytes();
         }
 
-        SnapshotPreamble preamble = SnapshotPreamble.readFrom(new ByteArrayDataInputStream(data));
+        SnapshotPreamble preamble = SnapshotPreamble.readFrom(new ByteArrayDataInputStream(data), log);
         LOG.debug("Sending snapshot (%s), to %s (%s)", Util.printBytes(data.length), dest, preamble);
         sender.send(dest, ByteBuffer.wrap(data), preamble.index(), preamble.term());
     }
@@ -112,7 +112,7 @@ final class SynchronousSnapshotManager implements SnapshotManager {
         metrics.chunkTransferStarted();
         try {
             DataInput in = new ByteArrayDataInputStream(data);
-            SnapshotPreamble.readFrom(in, persistentState);
+            SnapshotPreamble.readFrom(in, persistentState, log);
             stateMachine.readContentFrom(in);
 
             // Persist the snapshot only after successfully recovering.
@@ -138,7 +138,7 @@ final class SynchronousSnapshotManager implements SnapshotManager {
                 return new SnapshotPreamble(0, 0);
 
             DataInput in = new DataInputStream(new BufferedInputStream(snapshot));
-            SnapshotPreamble preamble = SnapshotPreamble.readFrom(in, persistentState);
+            SnapshotPreamble preamble = SnapshotPreamble.readFrom(in, persistentState, log);
             stateMachine.readContentFrom(in);
             LOG.debug("restored state machine from snapshot: %s", preamble);
             return preamble;

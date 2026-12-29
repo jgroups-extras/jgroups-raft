@@ -168,6 +168,9 @@ Only the snapshot manager writes and reads its content, which has these parts in
 |===
 | Part | Content
 
+| Marker
+| `0xFFFF0001` (4 bytes)
+
 | Index
 | The index of the last log entry the snapshot covers (8 bytes)
 
@@ -181,8 +184,15 @@ Only the snapshot manager writes and reads its content, which has these parts in
 | The content the state machine writes
 |===
 
-The first three parts form the preamble (`SnapshotPreamble`).
+The first four parts form the preamble (`SnapshotPreamble`).
 The state machine content always follows it.
+
+A snapshot written by 1.x has no marker, index or term, and starts with the Raft state.
+Its first 4 bytes are the member count, which is never negative, while the marker is.
+A 1.x snapshot is still read, so a node upgraded from 1.x restarts from it without a migration.
+The log tells which entries it covers, as in 1.x, because 1.x truncated the log at the snapshot's index.
+That estimate is wrong after a crash between storing the snapshot and truncating, which is why the preamble exists.
+The node's next snapshot writes a preamble.
 
 === Why the snapshot records its index
 

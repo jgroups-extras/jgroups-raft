@@ -7,6 +7,8 @@ import org.jgroups.protocols.raft.PersistentState;
 import java.io.DataInput;
 import java.io.DataOutput;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * The start of every snapshot, before the state machine content.
@@ -16,12 +18,21 @@ import java.io.IOException;
  * the snapshot replaces, whatever its log still holds.
  * </p>
  *
+ * <p>
+ * Snapshots written by 1.x have no preamble and start with the Raft state. They are still read, and the entries they
+ * cover are then taken from the log, as 1.x did.
+ * </p>
+ *
  * @param index the index of the last log entry the snapshot covers, or 0 when it covers none.
  * @param term the term of that entry, or 0 when it covers none.
  * @since 2.0
  * @author José Bolina
  */
 public record SnapshotPreamble(long index, long term) {
+
+    // Starts every snapshot that has a preamble.
+    // A 1.x snapshot starts with its member count instead, which is never negative.
+    private static final int MARKER = 0xFFFF_0001;
 
     /**
      * Creates the preamble of a snapshot that covers the log up to an index.
@@ -49,6 +60,7 @@ public record SnapshotPreamble(long index, long term) {
      * @throws IOException if the output fails.
      */
     void writeTo(DataOutput out, PersistentState state) throws IOException {
+        out.writeInt(MARKER);
         out.writeLong(index);
         out.writeLong(term);
         state.writeTo(out);
@@ -57,14 +69,13 @@ public record SnapshotPreamble(long index, long term) {
     /**
      * Reads only the preamble from the start of a snapshot.
      *
-     * @param in the snapshot, positioned at its start. Afterwards it is positioned at the Raft state.
-     * @return the preamble read.
-     * @throws IOException if the input fails or ends before the preamble does.
+     * @param in the snapshot, positioned at its start. Afterwards its position is unspecified.
+     * @param log the log holding the snapshot, which tells what a 1.x snapshot covers.
+     * @return the preamble read, or the one derived from the log for a 1.x snapshot.
+     * @throws IOException if the input fails, ends early or starts with an unknown format.
      */
-    static SnapshotPreamble readFrom(DataInput in) throws IOException {
-        long index = in.readLong();
-        long term = in.readLong();
-        return new SnapshotPreamble(index, term);
+    static SnapshotPreamble readFrom(DataInput in, Log log) throws IOException {
+        return hasPreamble(in.readInt()) ? readBounds(in) : legacy(log);
     }
 
     /**
@@ -72,12 +83,80 @@ public record SnapshotPreamble(long index, long term) {
      *
      * @param in the snapshot, positioned at its start. Afterwards it is positioned at the state machine content.
      * @param state the Raft state to overwrite with the stored one.
-     * @return the preamble read.
-     * @throws IOException if the input fails or ends before the preamble does.
+     * @param log the log holding the snapshot, which tells what a 1.x snapshot covers.
+     * @return the preamble read, or the one derived from the log for a 1.x snapshot.
+     * @throws IOException if the input fails, ends early or starts with an unknown format.
      */
-    public static SnapshotPreamble readFrom(DataInput in, PersistentState state) throws IOException {
-        SnapshotPreamble preamble = readFrom(in);
-        state.readFrom(in);
-        return preamble;
+    public static SnapshotPreamble readFrom(DataInput in, PersistentState state, Log log) throws IOException {
+        int first = in.readInt();
+        if (hasPreamble(first)) {
+            SnapshotPreamble preamble = readBounds(in);
+            state.readFrom(in);
+            return preamble;
+        }
+
+        // A 1.x snapshot starts with the Raft state, and the int already read is its member count.
+        state.setMembers(readLegacyMembers(in, first));
+        return legacy(log);
+    }
+
+    /**
+     * Tells a snapshot with a preamble from a 1.x snapshot by its first int.
+     *
+     * @param first the first int of the snapshot.
+     * @return {@code true} if a preamble follows, {@code false} for a 1.x snapshot.
+     * @throws IOException if the snapshot starts with an unknown format.
+     */
+    private static boolean hasPreamble(int first) throws IOException {
+        if (first == MARKER)
+            return true;
+        if (first < 0)
+            throw new IOException(String.format("Unknown snapshot format: starts with 0x%08x", first));
+        return false;
+    }
+
+    /**
+     * Reads the index and term that follow the marker.
+     *
+     * @param in the snapshot, positioned after the marker.
+     * @return the preamble read.
+     * @throws IOException if the input fails or ends early.
+     */
+    private static SnapshotPreamble readBounds(DataInput in) throws IOException {
+        long index = in.readLong();
+        long term = in.readLong();
+        return new SnapshotPreamble(index, term);
+    }
+
+    /**
+     * Reads the members of a 1.x snapshot, whose count was already read.
+     *
+     * @param in the snapshot, positioned after the member count.
+     * @param count the number of members.
+     * @return the members.
+     * @throws IOException if the input fails or ends early.
+     */
+    private static List<String> readLegacyMembers(DataInput in, int count) throws IOException {
+        // 1.x wrote each member as a UTF string after the count.
+        // This layout is frozen, so it does not follow later changes to PersistentState.
+        List<String> members = new ArrayList<>(count);
+        for (int i = 0; i < count; i++)
+            members.add(in.readUTF());
+        return members;
+    }
+
+    /**
+     * Derives the preamble of a 1.x snapshot from the log that holds it.
+     *
+     * @param log the log holding the snapshot.
+     * @return the preamble of the first entry in the log.
+     * @throws IOException if the log cannot read that entry.
+     */
+    private static SnapshotPreamble legacy(Log log) throws IOException {
+        // A 1.x snapshot does not record what it covers.
+        // 1.x truncated the log at the snapshot's index, so the first entry is that index.
+        long index = log.firstAppended();
+        LogEntry entry = log.get(index);
+        return new SnapshotPreamble(index, entry == null ? 0 : entry.term());
     }
 }

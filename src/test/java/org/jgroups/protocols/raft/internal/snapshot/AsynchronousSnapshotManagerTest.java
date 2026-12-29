@@ -118,7 +118,7 @@ public class AsynchronousSnapshotManagerTest {
 
             DataInput in = new DataInputStream(new BufferedInputStream(snapshot));
             PersistentState restored = new PersistentState();
-            SnapshotPreamble.readFrom(in, restored);
+            SnapshotPreamble.readFrom(in, restored, log);
             assertThat(restored.getMembers()).containsExactlyInAnyOrderElementsOf(MEMBERS);
             assertThat(in.readInt()).isEqualTo(42);
         }
@@ -211,7 +211,7 @@ public class AsynchronousSnapshotManagerTest {
             assertThat(snapshot).isNotNull();
 
             DataInput in = new DataInputStream(new BufferedInputStream(snapshot));
-            SnapshotPreamble.readFrom(in, new PersistentState());
+            SnapshotPreamble.readFrom(in, new PersistentState(), target);
             assertThat(in.readInt()).isEqualTo(77);
         }
     }
@@ -843,7 +843,7 @@ public class AsynchronousSnapshotManagerTest {
 
                 DataInput in = new DataInputStream(new BufferedInputStream(snapshot));
                 PersistentState restored = new PersistentState();
-                SnapshotPreamble.readFrom(in, restored);
+                SnapshotPreamble.readFrom(in, restored, fileLog);
                 assertThat(restored.getMembers()).containsExactlyInAnyOrderElementsOf(MEMBERS);
                 assertThat(in.readInt()).isEqualTo(42);
             }
@@ -898,7 +898,7 @@ public class AsynchronousSnapshotManagerTest {
 
                 DataInput in = new DataInputStream(new BufferedInputStream(snapshot));
                 PersistentState restored = new PersistentState();
-                SnapshotPreamble.readFrom(in, restored);
+                SnapshotPreamble.readFrom(in, restored, fileLog);
                 assertThat(in.readInt()).isEqualTo(20);
             }
         }

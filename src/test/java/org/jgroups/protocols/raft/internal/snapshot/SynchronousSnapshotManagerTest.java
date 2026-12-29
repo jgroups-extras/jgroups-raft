@@ -66,7 +66,7 @@ public class SynchronousSnapshotManagerTest {
 
             DataInput in = new DataInputStream(new BufferedInputStream(snapshot));
             PersistentState restored = new PersistentState();
-            SnapshotPreamble.readFrom(in, restored);
+            SnapshotPreamble.readFrom(in, restored, log);
             assertThat(restored.getMembers()).containsExactlyInAnyOrderElementsOf(MEMBERS);
             assertThat(in.readInt()).isEqualTo(42);
         }

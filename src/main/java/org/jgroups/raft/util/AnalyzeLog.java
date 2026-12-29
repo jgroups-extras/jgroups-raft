@@ -81,7 +81,7 @@ public class AnalyzeLog {
                     if (sn != null) {
                         persistent_state=new PersistentState();
                         DataInput snapshot = new DataInputStream(new BufferedInputStream(sn));
-                        SnapshotPreamble preamble = SnapshotPreamble.readFrom(snapshot, persistent_state);
+                        SnapshotPreamble preamble = SnapshotPreamble.readFrom(snapshot, persistent_state, l);
                         System.out.printf("----------%ncovers index %d (term %d)%npersistent state: %n%s%n-----------%n",
                                 preamble.index(), preamble.term(), persistent_state);
                         System.out.printf("----------%nsnapshot: %s%n-----------%n", snapshot_reader.apply(snapshot));

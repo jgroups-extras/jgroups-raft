@@ -13,8 +13,11 @@ import org.jgroups.raft.tests.harness.BaseRaftClusterTest;
 import org.jgroups.raft.util.CounterStateMachine;
 import org.jgroups.stack.Protocol;
 import org.jgroups.util.Bits;
+import org.jgroups.util.ByteArrayDataOutputStream;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -261,6 +264,49 @@ public class SnapshotRecoveryTest extends BaseRaftClusterTest<RaftCluster> {
         assertThat(counter(2))
                 .as("Each committed command is applied once")
                 .isEqualTo(28);
+    }
+
+    /**
+     * A node upgraded from 1.x must restart from the snapshot that 1.x stored.
+     *
+     * <p>
+     * A 1.x snapshot holds the Raft state followed by the state machine content, with nothing before them. 1.x stored
+     * it and then truncated the log at the commit index.
+     * </p>
+     *
+     * @param kind how the state machine takes snapshots, shown in the report.
+     * @param factory creates the state machine of each node.
+     * @throws Exception if the cluster fails.
+     */
+    @Test(dataProvider = "stateMachines")
+    public void testRestartFromLegacySnapshot(@SuppressWarnings("unused") String kind,
+                                              @SuppressWarnings("unused") Supplier<StateMachine> factory)
+            throws Exception {
+        RAFT raftB = raft(1);
+        add(1);
+        add(2);
+        add(3);
+        // A follower learns about the last commit only with the next request.
+        assertThat(counter(1)).isEqualTo(3);
+        List<String> members = raftB.members();
+
+        // B stores a snapshot the way 1.x did.
+        PersistentState state = new PersistentState();
+        state.setMembers(members);
+        ByteArrayDataOutputStream out = new ByteArrayDataOutputStream(64, true);
+        state.writeTo(out);
+        raftB.stateMachine().writeContentTo(out);
+        raftB.log().setSnapshot(new ByteArrayInputStream(out.buffer(), 0, out.position()));
+        raftB.log().truncate(raftB.commitIndex());
+
+        restartWithWorkingLog(1);
+
+        assertThat(raftB.members())
+                .as("The members are restored from the snapshot")
+                .containsExactlyInAnyOrderElementsOf(members);
+        assertThat(counter(1))
+                .as("Each committed command is applied once")
+                .isEqualTo(3);
     }
 
     /**

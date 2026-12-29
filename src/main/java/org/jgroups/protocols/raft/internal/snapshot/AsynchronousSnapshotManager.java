@@ -172,7 +172,7 @@ final class AsynchronousSnapshotManager implements SnapshotManager {
         if (hdr == null) {
             SnapshotPreamble preamble;
             try (InputStream snapshot = log.getSnapshot()) {
-                preamble = SnapshotPreamble.readFrom(new DataInputStream(snapshot));
+                preamble = SnapshotPreamble.readFrom(new DataInputStream(snapshot), log);
             }
             long totalSize = log.snapshotSize();
 
@@ -257,7 +257,7 @@ final class AsynchronousSnapshotManager implements SnapshotManager {
                 return new SnapshotPreamble(0, 0);
 
             DataInput in = new DataInputStream(new BufferedInputStream(snapshot));
-            SnapshotPreamble preamble = SnapshotPreamble.readFrom(in, persistentState);
+            SnapshotPreamble preamble = SnapshotPreamble.readFrom(in, persistentState, log);
             asyncSnapshot.readContentFrom(in);
             LOG.debug("Restored state machine from snapshot: %s", preamble);
             return preamble;
@@ -393,7 +393,7 @@ final class AsynchronousSnapshotManager implements SnapshotManager {
 
             transfer.channel.position(0);
             DataInput in = new DataInputStream(new BufferedInputStream(Channels.newInputStream(transfer.channel)));
-            SnapshotPreamble.readFrom(in, persistentState);
+            SnapshotPreamble.readFrom(in, persistentState, log);
             asyncSnapshot.readContentFrom(in);
 
             // Copies the temporary file holding the snapshot chunks into its final location.
