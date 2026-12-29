@@ -4,6 +4,7 @@ import org.jgroups.Address;
 import org.jgroups.EmptyMessage;
 import org.jgroups.Message;
 import org.jgroups.protocols.raft.internal.snapshot.SnapshotManager;
+import org.jgroups.protocols.raft.internal.snapshot.StateMachineRestoreException;
 
 import java.nio.ByteBuffer;
 
@@ -22,6 +23,13 @@ public class Follower extends RaftImpl {
 
     @Override
     public void handleInstallSnapshotRequest(Message msg, RaftHeader hdr, Address leader) {
+        if (!raft.canHandleRequests()) {
+            // A degraded node cannot store the snapshot or move its commit index.
+            // Restoring it would leave the state machine ahead of everything else the node actually holds.
+            raft.getLog().debug("%s: degraded, ignoring snapshot from %s", raft.getAddress(), msg.src());
+            return;
+        }
+
         if (raft.state_machine == null) {
             raft.getLog().error("%s: no state machine set, cannot install snapshot", raft.getAddress());
             return;
@@ -45,7 +53,11 @@ public class Follower extends RaftImpl {
                         .putHeader(raft.getId(), new AppendEntriesResponse(raft.currentTerm(), result));
                 raft.getDownProtocol().down(ack);
             });
-        } catch(Exception ex) {
+        } catch (StateMachineRestoreException e) {
+            // The state machine may be cleared or partially restored.
+            // Applying further entries on top of it would diverge from the cluster.
+            raft.enterDegradedState(e);
+        } catch (Exception ex) {
             raft.getLog().error("%s: failed applying snapshot from %s: %s", raft.getAddress(), msg.src(), ex);
         }
     }

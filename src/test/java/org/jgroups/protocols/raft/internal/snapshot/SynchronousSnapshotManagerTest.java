@@ -127,7 +127,8 @@ public class SynchronousSnapshotManagerTest {
 
         AtomicBoolean actionCalled = new AtomicBoolean();
         assertThatThrownBy(() -> manager.install(data, new InstallSnapshotRequest(1, null, 5, 2), (idx, term) -> actionCalled.set(true)))
-                .isInstanceOf(RuntimeException.class);
+                .isInstanceOf(StateMachineRestoreException.class)
+                .hasCauseInstanceOf(RuntimeException.class);
 
         assertThat(actionCalled.get()).isFalse();
         assertThat(metrics.numSnapshotsReceived()).isZero();
@@ -144,7 +145,8 @@ public class SynchronousSnapshotManagerTest {
         SynchronousSnapshotManager manager = createManager(failing, noOpSender());
 
         assertThatThrownBy(() -> manager.install(incoming, new InstallSnapshotRequest(1, null, 5, 2), (idx, term) -> {}))
-                .isInstanceOf(RuntimeException.class);
+                .isInstanceOf(StateMachineRestoreException.class)
+                .hasCauseInstanceOf(RuntimeException.class);
 
         // The state machine never applied the incoming snapshot, so persisting it would make a restart replay the
         // current log entries on top of a snapshot that already contains them.

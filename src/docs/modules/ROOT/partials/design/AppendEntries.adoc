@@ -178,7 +178,9 @@ The reasons for the asynchronous model are in the async snapshots explanation of
 
 === On reception of a snapshot S from the leader (at P)
 
+- If P is degraded, ignore S
 - Restore the state machine from S
+  ** If the restore fails, P degrades and stops here (see the log integrity design)
 - Persist S as the log's snapshot
 - Reinitialize the log at S.last-included-index and S.last-included-term, discarding the entries it covers
 - Set last-appended and commit-index to S.last-included-index

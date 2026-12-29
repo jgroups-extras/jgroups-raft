@@ -214,8 +214,9 @@ The transition is one-way and irreversible without a restart:
 . The readiness API reports the node as live but not ready.
 . The JGroups channel remains connected. No view changes are triggered.
 
-Restarting the protocol ends the degraded state, also when it is restarted inside the same JVM.
-It stays degraded when the restart reuses the log instance that failed, because that log still rejects every write.
+Restarting the protocol ends the degraded state, also inside the same JVM.
+A restart that reuses the failed log instance stays degraded.
+That log still rejects every write.
 
 === Why Not Auto-Recover?
 
@@ -228,6 +229,20 @@ Automatic recovery (clearing the poisoned state after some condition) was consid
 === State Machine Failures
 
 An exception thrown by the state machine while applying a committed entry triggers the same transition.
+So does an exception from `readContentFrom()` while installing a snapshot from the leader.
+The snapshot managers wrap it in a `StateMachineRestoreException`, and the follower degrades on it.
+Other install failures do not touch the state machine, for example the temporary transfer file.
+The follower logs them, and the leader sends the snapshot again.
+
+Retrying a failed restore is not enough.
+The follower's log is intact, so the leader's next heartbeat finds it in sync.
+The leader may never send the snapshot again.
+The follower would then apply new entries on a partial state machine.
+
+A state machine set after the protocol started is rebuilt when it is set.
+If that fails, the node degrades, because it is already running.
+On start, the same failures make the start fail instead.
+So does a committed entry missing from the log.
 With the annotation-driven API, any exception thrown by a state machine write method propagates; it is never returned to the caller as a regular result.
 
 Differences from a storage failure:
@@ -236,6 +251,11 @@ Differences from a storage failure:
 - Applying committed entries stops at the failed entry. Retrying it could apply a partially executed command twice, and skipping it would diverge from the cluster.
 - No snapshot is taken while degraded. The failed entry may have changed the state before throwing; a snapshot would record that state as the result of the last applied entry and truncate the log, so a restart would apply the failed entry again on top of its own effects. Automatic snapshots are skipped, and explicit requests fail with `DegradedStateException`.
 - A failure while serving a read only fails that request, since reads do not change the state.
+
+A degraded node ignores snapshots from the leader, whatever the cause.
+After a storage failure, it cannot store the snapshot or move its commit index.
+Restoring the snapshot would leave the state machine ahead of the log.
+Only a restart recovers the node.
 
 
 == Version Compatibility

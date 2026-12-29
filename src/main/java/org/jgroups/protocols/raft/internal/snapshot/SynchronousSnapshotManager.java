@@ -113,7 +113,13 @@ final class SynchronousSnapshotManager implements SnapshotManager {
         try {
             DataInput in = new ByteArrayDataInputStream(data);
             SnapshotPreamble.readFrom(in, persistentState, log);
-            stateMachine.readContentFrom(in);
+
+            try {
+                stateMachine.readContentFrom(in);
+            } catch (Throwable t) {
+                // The state machine may be cleared or partially restored now.
+                throw new StateMachineRestoreException(t);
+            }
 
             // Persist the snapshot only after successfully recovering.
             // This avoids a scenario where we set the snapshot, but fail to perform the recovery.

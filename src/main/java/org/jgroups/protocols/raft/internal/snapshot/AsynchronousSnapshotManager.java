@@ -394,7 +394,13 @@ final class AsynchronousSnapshotManager implements SnapshotManager {
             transfer.channel.position(0);
             DataInput in = new DataInputStream(new BufferedInputStream(Channels.newInputStream(transfer.channel)));
             SnapshotPreamble.readFrom(in, persistentState, log);
-            asyncSnapshot.readContentFrom(in);
+
+            try {
+                asyncSnapshot.readContentFrom(in);
+            } catch (Throwable t) {
+                // The state machine may be cleared or partially restored now.
+                throw new StateMachineRestoreException(t);
+            }
 
             // Copies the temporary file holding the snapshot chunks into its final location.
             // The current transfer.channel holds only the raw data of the snapshot.

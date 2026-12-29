@@ -1,6 +1,7 @@
 package org.jgroups.protocols.raft;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.jgroups.raft.testfwk.RaftTestUtils.eventually;
 
 import org.jgroups.Global;
@@ -16,6 +17,7 @@ import org.jgroups.util.Bits;
 import org.jgroups.util.ByteArrayDataOutputStream;
 
 import java.io.ByteArrayInputStream;
+import java.io.DataInput;
 import java.io.IOException;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -69,7 +71,8 @@ public class SnapshotRecoveryTest extends BaseRaftClusterTest<RaftCluster> {
     @Override
     @SuppressWarnings("unchecked")
     protected void passDataProviderParameters(Object[] args) {
-        stateMachineFactory = (Supplier<StateMachine>) args[1];
+        // A test without the data provider uses the synchronous state machine.
+        stateMachineFactory = args.length > 1 ? (Supplier<StateMachine>) args[1] : CounterStateMachine::new;
     }
 
     @Override
@@ -267,6 +270,149 @@ public class SnapshotRecoveryTest extends BaseRaftClusterTest<RaftCluster> {
     }
 
     /**
+     * A follower whose state machine fails to restore an installed snapshot must degrade.
+     *
+     * <p>
+     * The state machine may be cleared or partially restored after the failure. A follower that kept applying commits
+     * on top of it would diverge from the cluster.
+     * </p>
+     *
+     * @throws Exception if the cluster fails outside the simulated restore failure.
+     */
+    public void testFailedRestoreDegrades() throws Exception {
+        RAFT raftA = raft(0);
+        // Only C, created next, fails to restore a snapshot.
+        stateMachineFactory = () -> new CounterStateMachine() {
+            @Override
+            public void readContentFrom(DataInput in) {
+                throw new IllegalStateException("Simulated failure while restoring the snapshot");
+            }
+        };
+        RAFT raftC = addMemberC(FileBasedLog.class);
+        add(1);
+        add(2);
+        add(3);
+
+        // C misses the next commands.
+        // A then drops them from its log with a snapshot.
+        cluster.dropTrafficTo(address(2));
+        add(4);
+        add(5);
+        add(6);
+        raftA.snapshot();
+        cluster.clearDroppedTraffic();
+
+        awaitFailedInstall(raftA, raftC);
+        int counter = counter(2);
+
+        add(7);
+        raftA.flushCommitTable(address(2));
+        assertThat(counter(2))
+                .as("C applies nothing after the failed restore")
+                .isEqualTo(counter);
+    }
+
+    /**
+     * A degraded follower must not restore a snapshot the leader sends.
+     *
+     * <p>
+     * A node degraded by a storage failure cannot store the snapshot or move its commit index. Restoring the snapshot
+     * would still replace its state machine, leaving it ahead of everything else the node holds.
+     * </p>
+     *
+     * @throws Exception if the cluster fails outside the simulated storage failure.
+     */
+    public void testDegradedNodeIgnoresInstall() throws Exception {
+        RAFT raftA = raft(0);
+        RAFT raftC = addMemberC(TruncateFailingLog.class);
+        add(1);
+        add(2);
+        add(3);
+
+        // C degrades when the truncation after its own snapshot fails.
+        assertThat(raftC.snapshotAsync()).failsWithin(10, TimeUnit.SECONDS);
+        assertThat(raftC.canHandleRequests()).isFalse();
+        int counter = counter(2);
+
+        // C misses the next commands.
+        // A then drops them from its log with a snapshot.
+        cluster.dropTrafficTo(address(2));
+        add(4);
+        add(5);
+        add(6);
+        raftA.snapshot();
+        cluster.clearDroppedTraffic();
+
+        // A has only the snapshot for the entries C misses.
+        // A few rounds are enough for A to send it, as in the tests where C installs it.
+        for (int i = 0; i < 5; i++)
+            flush(raftA, raftC);
+
+        assertThat(counter(2))
+                .as("The degraded C keeps its own state")
+                .isEqualTo(counter);
+    }
+
+    /**
+     * A state machine set after the node started must degrade the node when it fails to rebuild from the log.
+     *
+     * <p>
+     * The node is already running, so it cannot refuse to start. Continuing with a state machine that misses
+     * committed commands would serve wrong reads.
+     * </p>
+     *
+     * @throws Exception if the cluster fails outside the simulated replay failure.
+     */
+    public void testLateStateMachineReplayFailureDegrades() throws Exception {
+        RAFT raftB = raft(1);
+        add(1);
+        add(2);
+        add(3);
+
+        // B restarts without a state machine.
+        stopForRestart(1, null).start();
+
+        // The state machine set now replays the committed entries and fails on the first one.
+        raftB.stateMachine(new CounterStateMachine() {
+            @Override
+            public byte[] apply(byte[] data, int offset, int length, boolean serializeResponse) {
+                throw new IllegalStateException("Simulated failure while replaying the log");
+            }
+        });
+
+        assertThat(raftB.canHandleRequests())
+                .as("B degrades when its state machine cannot rebuild from the log")
+                .isFalse();
+    }
+
+    /**
+     * A node whose log misses a committed entry must refuse to start.
+     *
+     * <p>
+     * The node cannot rebuild its state machine without the entry. Starting anyway would serve a state that misses
+     * committed commands.
+     * </p>
+     *
+     * @throws Exception if the cluster fails outside the simulated lost entries.
+     */
+    public void testStartFailsWhenReplayMissesEntry() throws Exception {
+        RAFT raftB = raft(1);
+        add(1);
+        add(2);
+        add(3);
+
+        // A crash with fsync disabled can keep the commit index and lose the last entries.
+        // A commit index past the last entry leaves the same state on disk.
+        raftB.log().commitIndex(raftB.lastAppended() + 2);
+
+        RaftNode node = stopForRestart(1, stateMachineFactory.get());
+
+        assertThatThrownBy(node::start)
+                .as("B cannot rebuild its state machine without the missing entries")
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    /**
      * A node upgraded from 1.x must restart from the snapshot that 1.x stored.
      *
      * <p>
@@ -373,11 +519,11 @@ public class SnapshotRecoveryTest extends BaseRaftClusterTest<RaftCluster> {
     }
 
     /**
-     * Lets the leader catch the follower up until the follower fails to replace its log with the leader's snapshot.
+     * Lets the leader catch the follower up until the follower fails to install the leader's snapshot and degrades.
      *
      * <p>
-     * The leader must hold only the snapshot for the entries the follower misses, and the follower must use
-     * {@link ReinitializeFailingLog}.
+     * The leader must hold only the snapshot for the entries the follower misses. The install must fail on the
+     * follower, for example with {@link ReinitializeFailingLog} or a state machine that fails to restore.
      * </p>
      *
      * @param leader the leader sending the snapshot.
@@ -386,16 +532,11 @@ public class SnapshotRecoveryTest extends BaseRaftClusterTest<RaftCluster> {
     private void awaitFailedInstall(RAFT leader, RAFT follower) {
         // The number of rounds depends on how the follower answered while it was cut off.
         assertThat(eventually(() -> {
-            try {
-                leader.flushCommitTable(follower.getAddress());
-            } catch (RaftLogException e) {
-                // The cluster delivers to the follower on this thread.
-                // An asynchronous install may have failed its log after the previous round.
-                // The follower then rethrows that failure here.
-            }
+            // An asynchronous install may have failed the follower's log after the previous round.
+            flush(leader, follower);
             return !follower.canHandleRequests();
         }, 10, TimeUnit.SECONDS))
-                .as("%s fails while replacing its log after storing the snapshot", follower.raftId())
+                .as("%s fails to install the snapshot and degrades", follower.raftId())
                 .isTrue();
     }
 
@@ -410,15 +551,40 @@ public class SnapshotRecoveryTest extends BaseRaftClusterTest<RaftCluster> {
      * @throws Exception if the node cannot be started again.
      */
     private void restartWithWorkingLog(int index) throws Exception {
+        stopForRestart(index, stateMachineFactory.get()).start();
+    }
+
+    /**
+     * Stops a node so that its next start opens a regular file log over its files and rebuilds the state machine.
+     *
+     * @param index the index of the node to stop.
+     * @param stateMachine the state machine the node starts with, or {@code null} to start without one.
+     * @return the stopped node, to start by the caller.
+     */
+    private RaftNode stopForRestart(int index, StateMachine stateMachine) {
         RaftNode node = node(index);
-        RAFT raft = raft(index);
         node.stop();
-        raft.stateMachine(stateMachineFactory.get())
+        raft(index).stateMachine(stateMachine)
                 .stateMachineLoaded(false)
                 .logClass(FileBasedLog.class.getName())
                 // A null log makes the node open the log again from the log class.
                 .log(null);
-        node.start();
+        return node;
+    }
+
+    /**
+     * Runs one replication round from the leader to a follower whose log may have failed.
+     *
+     * @param leader the leader.
+     * @param follower the follower.
+     */
+    private static void flush(RAFT leader, RAFT follower) {
+        try {
+            leader.flushCommitTable(follower.getAddress());
+        } catch (RaftLogException e) {
+            // The cluster delivers to the follower on this thread.
+            // A follower whose log failed rethrows that failure here.
+        }
     }
 
     /**

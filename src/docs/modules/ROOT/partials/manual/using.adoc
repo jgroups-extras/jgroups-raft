@@ -191,7 +191,7 @@ State machine methods must be deterministic: every member applies the same comma
 Expected outcomes, such as a missing key or a failed validation, are part of that state and belong in the return value, so the caller can handle them.
 
 A state machine method must not throw.
-If a write method throws while applying a committed command, the member enters *degraded state*:
+If a write method throws while applying a committed command, or the state machine fails to restore a snapshot, the member enters *degraded state*:
 
 - It stops applying committed commands, so it never builds on a state that may differ from the other members.
 - It rejects new requests and steps down if it was the leader.
@@ -450,6 +450,7 @@ The `apply()` method should never throw an exception under normal operation.
 Business-logic errors (e.g., a key not found, a validation failure) should be serialised as return values so the client can handle them.
 
 If `apply()` throws, the node enters *degraded state*: it stops applying committed entries, stops accepting new requests and steps down as leader.
+The same happens if `readContentFrom()` throws while restoring a snapshot from the leader.
 The node's state could diverge from the cluster if it continued, since the other members applied the same entry successfully.
 The node must be restarted to recover.
 You are responsible to following any recovery mechanism needed, and then restarting the node.

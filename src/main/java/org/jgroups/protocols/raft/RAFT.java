@@ -437,6 +437,18 @@ public class RAFT extends Protocol implements Settable, DynamicMembership {
         return snapshot_batch_size;
     }
 
+    /**
+     * Sets the state machine that committed entries are applied to.
+     *
+     * <p>
+     * When the protocol is already running and no state machine was loaded yet, the new state machine is rebuilt
+     * from the stored snapshot and the committed log entries before this method returns. If that fails, the node
+     * enters the degraded state, because a state machine missing committed commands must not serve requests.
+     * </p>
+     *
+     * @param sm the state machine, or {@code null} to remove it.
+     * @return this protocol.
+     */
     public RAFT stateMachine(StateMachine sm) {
         boolean load = state_machine == null && !state_machine_loaded;
         this.state_machine = sm;
@@ -447,8 +459,10 @@ public class RAFT extends Protocol implements Settable, DynamicMembership {
         if (load && protocolStarted) {
            try {
               initStateMachineFromLog();
-           } catch (Exception e) {
-              log.warn("%s: failed to initialize state machine from log: %s", local_addr, e);
+           } catch (Throwable t) {
+               // The node is already running and cannot refuse to start.
+               // The state machine may miss committed commands, so the node must not server them.
+              enterDegradedState(t);
            }
         }
         return this;
@@ -786,9 +800,12 @@ public class RAFT extends Protocol implements Settable, DynamicMembership {
         long count = 0;
         for(long i=from; i <= to; i++) {
             LogEntry log_entry=log_impl.get(i);
-            if(log_entry == null) {
+            if (log_entry == null) {
                 log.error("%s: log entry for index %d not found in log", local_addr, i);
-                break;
+                String message = String.format("%s: log entry %s is missing, but the commit index is %d. " +
+                        "The state machine cannot be rebuilt. Restore the log directory from a backup, or delete it so " +
+                        "the nodes transfer the state from the leader", local_addr, i, to);
+                throw new IllegalStateException(message);
             }
             if(log_entry.command != null) {
                 if(log_entry.internal)
@@ -1693,7 +1710,7 @@ public class RAFT extends Protocol implements Settable, DynamicMembership {
         notify(entry, rsp);
     }
 
-    private void enterDegradedState(Throwable t) {
+    void enterDegradedState(Throwable t) {
         canHandleRequests = false;
         log.error("%s: node entering into degraded mode", local_addr, t);
         setLeaderAndTerm(null);

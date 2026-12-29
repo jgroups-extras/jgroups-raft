@@ -56,7 +56,9 @@ A degraded node will report that it cannot.
 
 === State Machine Failures
 
-A node also enters degraded state when a state machine method throws while applying a committed command.
+A node also enters degraded state when a state machine method throws.
+This covers applying a committed command and restoring a snapshot from the leader.
+A failed restore may leave the state machine empty or incomplete.
 The behavior differs from a storage failure in one way: the log is intact.
 
 - The node stops applying committed commands and rejects client requests.
@@ -64,10 +66,16 @@ The behavior differs from a storage failure in one way: the log is intact.
 - It keeps receiving and storing log entries from the leader, so its log stays up to date.
 - It does not take snapshots, automatically or on request, so the log keeps every entry needed to rebuild the state on restart.
 - It does not vote in elections and steps down if it was the leader.
+- It ignores snapshots from the leader.
 
 To recover, fix the cause of the failure, for example free disk space used by the state machine, and restart the node.
 On restart, the node rebuilds its state from the latest snapshot and the log, and catches up with the cluster.
 If the cause is a bug that makes the method throw for that command, the node fails again during the restart.
+
+A node that cannot rebuild its state refuses to start.
+This happens when the snapshot fails to restore, a command fails, or a committed entry is missing from the log.
+A crash with fsync disabled can lose entries.
+To recover, restore the log directory from a backup, or delete it, and the node gets its state from the leader.
 
 === Common Causes
 

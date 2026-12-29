@@ -374,7 +374,8 @@ public class AsynchronousSnapshotManagerTest {
         assertThatThrownBy(() -> manager.install(ByteBuffer.wrap(raw),
                 new SnapshotChunkResponse(term, lastIndex, 0, true),
                 (idx, t) -> {}))
-                .isInstanceOf(RuntimeException.class);
+                .isInstanceOf(StateMachineRestoreException.class)
+                .hasCauseInstanceOf(RuntimeException.class);
 
         assertThat(metrics.numSnapshotsReceived()).isZero();
         assertThat(metrics.numFailedSnapshotsInstalled()).isEqualTo(1);
@@ -409,13 +410,33 @@ public class AsynchronousSnapshotManagerTest {
         assertThatThrownBy(() -> manager.install(ByteBuffer.wrap(raw),
                 new SnapshotChunkResponse(term, lastIndex, 0, true),
                 (idx, t) -> {}))
-                .isInstanceOf(RuntimeException.class);
+                .isInstanceOf(StateMachineRestoreException.class)
+                .hasCauseInstanceOf(RuntimeException.class);
 
         // The state machine never applied the incoming snapshot, so persisting it would make a restart replay the
         // current log entries on top of a snapshot that already contains them.
         try (InputStream snapshot = log.getSnapshot()) {
             assertThat(snapshot.readAllBytes()).isEqualTo(previousBytes);
         }
+    }
+
+    /**
+     * A transfer that cannot create its temporary file has not touched the state machine, so it is not a restore
+     * failure.
+     *
+     * @throws Exception if the test setup fails.
+     */
+    public void testTransferFileFailureIsNotRestoreFailure() throws Exception {
+        // A regular file where the manager expects its directory makes creating the transfer file fail.
+        Path notADirectory = Files.createTempFile(tempDir, "transfer", ".tmp");
+        AsynchronousSnapshotManager manager = new AsynchronousSnapshotManager(
+                createEventLoop(), new TestAsyncSnapshot(0), persistentState, log, noOpSender(), metrics,
+                notADirectory, 1024, 1);
+
+        Address leader = Util.createRandomAddress("leader");
+        assertThatThrownBy(() -> manager.install(ByteBuffer.allocate(0),
+                new SnapshotMetadataRequest(leader, 1, 2, 5, 64), (idx, t) -> {}))
+                .isInstanceOf(IOException.class);
     }
 
     public void testDuplicateMetadataIgnored() throws Exception {
