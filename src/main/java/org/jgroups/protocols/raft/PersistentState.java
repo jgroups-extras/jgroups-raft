@@ -24,6 +24,10 @@ import java.util.List;
 public class PersistentState implements SizeStreamable {
     private final List<String> members = new ArrayList<>();
 
+    // Information required by the snapshot recovery procedure.
+    private long lastIncludedIndex;
+    private long lastIncludedTerm;
+
     public List<String> getMembers() {
         return new ArrayList<>(members);
     }
@@ -35,7 +39,7 @@ public class PersistentState implements SizeStreamable {
 
     @Override
     public void writeTo(DataOutput out) throws IOException {
-        int size=members.size();
+        int size = members.size();
         out.writeInt(size);
         for (String member : members) {
             out.writeUTF(member);
@@ -44,7 +48,7 @@ public class PersistentState implements SizeStreamable {
 
     @Override
     public void readFrom(DataInput in) throws IOException {
-        int size=in.readInt();
+        int size = in.readInt();
         List<String> tmp = new ArrayList<>();
 
         for (int i = 0; i < size; i++) {
@@ -55,7 +59,7 @@ public class PersistentState implements SizeStreamable {
 
     @Override
     public int serializedSize() {
-        int size=Global.INT_SIZE;
+        int size = Global.INT_SIZE;
         for (String member : members) {
             size += Util.size(member);
         }

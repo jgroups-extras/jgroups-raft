@@ -66,7 +66,7 @@ public class SynchronousSnapshotManagerTest {
 
             DataInput in = new DataInputStream(new BufferedInputStream(snapshot));
             PersistentState restored = new PersistentState();
-            restored.readFrom(in);
+            SnapshotPreamble.readFrom(in, restored);
             assertThat(restored.getMembers()).containsExactlyInAnyOrderElementsOf(MEMBERS);
             assertThat(in.readInt()).isEqualTo(42);
         }
@@ -155,7 +155,8 @@ public class SynchronousSnapshotManagerTest {
 
     public void testTransferTo() throws Exception {
         CounterStateMachine sm = new CounterStateMachine(42);
-        ByteBuffer snapshot = createSnapshotBuffer(persistentState, sm);
+        // The stored snapshot covers the log up to index 5, term 2.
+        ByteBuffer snapshot = createSnapshotBuffer(new SnapshotPreamble(5, 2), persistentState, sm);
         log.setSnapshot(new ByteArrayInputStream(snapshot.array(), snapshot.position(), snapshot.remaining()));
 
         Address dest = Util.createRandomAddress("target");
@@ -174,7 +175,7 @@ public class SynchronousSnapshotManagerTest {
         };
 
         SynchronousSnapshotManager manager = createManager(sm, capturingSender);
-        manager.transferTo(null, null, 5, 2, dest);
+        manager.transferTo(null, null, dest);
 
         assertThat(senderCalled.get()).isTrue();
     }
@@ -222,8 +223,13 @@ public class SynchronousSnapshotManagerTest {
     }
 
     private static ByteBuffer createSnapshotBuffer(PersistentState ps, StateMachine sm) throws Exception {
+        return createSnapshotBuffer(new SnapshotPreamble(0, 0), ps, sm);
+    }
+
+    private static ByteBuffer createSnapshotBuffer(SnapshotPreamble preamble, PersistentState ps, StateMachine sm)
+            throws Exception {
         ByteArrayDataOutputStream out = new ByteArrayDataOutputStream(256, true);
-        ps.writeTo(out);
+        preamble.writeTo(out, ps);
         sm.writeContentTo(out);
         return ByteBuffer.wrap(out.buffer(), 0, out.position());
     }

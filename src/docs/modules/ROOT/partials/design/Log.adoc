@@ -159,6 +159,65 @@ the snapshot was taken.
 The snapshot can be read as a whole (`getSnapshot()`) or by region (`readSnapshotRegion()`), which the asynchronous
 transfer uses to send it in chunks.
 
+=== Content
+
+The log stores the snapshot as opaque bytes.
+Only the snapshot manager writes and reads its content, which has these parts in order:
+
+[cols="1,3", options="header"]
+|===
+| Part | Content
+
+| Index
+| The index of the last log entry the snapshot covers (8 bytes)
+
+| Term
+| The term of that entry (8 bytes)
+
+| Raft state
+| The members (`PersistentState`)
+
+| State machine
+| The content the state machine writes
+|===
+
+The first three parts form the preamble (`SnapshotPreamble`).
+The state machine content always follows it.
+
+=== Why the snapshot records its index
+
+Storing the snapshot and truncating the log are two separate writes.
+A node that crashes between them, or whose truncation fails, keeps a snapshot next to a log that still holds the
+entries the snapshot covers.
+Installing a snapshot from the leader has the same gap, between storing the snapshot and `reinitializeTo()`.
+Reordering the writes does not help, because truncating first loses committed entries on a crash.
+
+The log alone cannot tell which entries the snapshot covers, so the snapshot records it:
+
+* On start, the node restores the snapshot and applies only the committed entries after the snapshot's index.
+  Entries still in the log at or below that index are skipped, so no command is applied twice.
+* A leader sending its snapshot labels it with the stored index and term.
+  A label taken from the log, such as `first_appended` or the term at the commit index, can disagree with the content.
+  A follower would then apply some entries twice, or keep a different term than the leader at the snapshot index.
+
+* A snapshot whose index is above the commit index was installed, but the node stopped before `reinitializeTo()`.
+  On start, the node finishes the install, so its log continues after the snapshot.
+  Otherwise a leader that still holds the covered entries would send them, and the node would apply them again.
+  A local snapshot never has an index above the commit index, because it covers the commit index stored before it.
+
+Entries left behind by an interrupted truncation stay in the log until the next snapshot truncates it.
+
+The index and term are part of the content and not of the file header.
+They work with every `Log` implementation and travel with the snapshot during a transfer.
+Storing them in the file header would require every `Log` implementation to accept and return them.
+
+=== Completion
+
+Creating a snapshot returns a stage that completes once the snapshot is stored and the log truncated.
+It also completes when a snapshot installed meanwhile makes it obsolete, or when another snapshot is already running.
+It fails when writing the snapshot or truncating the log fails.
+`RAFT.snapshot()` waits on this stage, so a failed asynchronous snapshot is reported to the caller instead of blocking it.
+
 
 == Durability
 

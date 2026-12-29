@@ -40,6 +40,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
@@ -117,7 +118,7 @@ public class AsynchronousSnapshotManagerTest {
 
             DataInput in = new DataInputStream(new BufferedInputStream(snapshot));
             PersistentState restored = new PersistentState();
-            restored.readFrom(in);
+            SnapshotPreamble.readFrom(in, restored);
             assertThat(restored.getMembers()).containsExactlyInAnyOrderElementsOf(MEMBERS);
             assertThat(in.readInt()).isEqualTo(42);
         }
@@ -183,7 +184,7 @@ public class AsynchronousSnapshotManagerTest {
 
         // The follower starts its own snapshot at commit index 5, which idles while writing.
         AtomicBoolean actionCalled = new AtomicBoolean();
-        manager.create(5, idx -> actionCalled.set(true));
+        CompletionStage<Void> created = manager.create(5, idx -> actionCalled.set(true));
         assertThat(handle.awaitWriteStarted(5, SECONDS)).isTrue();
 
         // Meanwhile, it installs the leader's snapshot at index 20.
@@ -199,6 +200,9 @@ public class AsynchronousSnapshotManagerTest {
         // The follower's own snapshot finishes after the install.
         writeGate.countDown();
         assertThat(handle.awaitRelease(5, SECONDS)).isTrue();
+        assertThat(created)
+                .as("A discarded snapshot still completes for the caller waiting on it")
+                .succeedsWithin(5, SECONDS);
 
         // The older snapshot must not replace the installed one, nor truncate the log behind it.
         assertThat(actionCalled.get()).isFalse();
@@ -207,7 +211,7 @@ public class AsynchronousSnapshotManagerTest {
             assertThat(snapshot).isNotNull();
 
             DataInput in = new DataInputStream(new BufferedInputStream(snapshot));
-            new PersistentState().readFrom(in);
+            SnapshotPreamble.readFrom(in, new PersistentState());
             assertThat(in.readInt()).isEqualTo(77);
         }
     }
@@ -233,9 +237,15 @@ public class AsynchronousSnapshotManagerTest {
 
         AsynchronousSnapshotManager manager = createManager(asyncSnapshot, createEventLoop());
 
-        manager.create(5, idx -> {});
+        CompletionStage<Void> created = manager.create(5, idx -> {});
 
         assertThat(handle.awaitRelease(5, SECONDS)).isTrue();
+        // failsWithin also passes on a timeout.
+        // The exception type catches a snapshot that never finishes.
+        assertThat(created)
+                .as("The failed write reaches the caller waiting on the snapshot")
+                .failsWithin(5, SECONDS)
+                .withThrowableOfType(ExecutionException.class);
 
         assertThat(handle.released.get()).isTrue();
         assertThat(metrics.numSnapshots()).isZero();
@@ -571,7 +581,8 @@ public class AsynchronousSnapshotManagerTest {
     }
 
     public void testTransferToSendsMetadata() throws Exception {
-        ByteBuffer snapshot = createSnapshotBuffer(persistentState, 42);
+        // The stored snapshot covers the log up to index 5, term 2.
+        ByteBuffer snapshot = createSnapshotBuffer(new SnapshotPreamble(5, 2), persistentState, 42);
         log.setSnapshot(new ByteArrayInputStream(snapshot.array(), snapshot.position(), snapshot.remaining()));
         log.currentTerm(3);
 
@@ -595,7 +606,7 @@ public class AsynchronousSnapshotManagerTest {
         AsynchronousSnapshotManager manager = new AsynchronousSnapshotManager(
                 createEventLoop(), asyncSnapshot, persistentState, log, capturingSender, metrics,
                 tempDir, 256 * 1024, 16);
-        manager.transferTo(null, null, 5, 2, dest);
+        manager.transferTo(null, null, dest);
 
         assertThat(metadataSent.get()).isTrue();
     }
@@ -633,7 +644,7 @@ public class AsynchronousSnapshotManagerTest {
                 tempDir, testChunkSize, totalChunks);
 
         SnapshotChunkRequest scr = new SnapshotChunkRequest(3, 5, 0, totalChunks);
-        manager.transferTo(null, scr, 0, 0, dest);
+        manager.transferTo(null, scr, dest);
 
         assertThat(sendLatch.await(5, SECONDS)).isTrue();
         assertThat(reassembled).isEqualTo(expected);
@@ -668,7 +679,7 @@ public class AsynchronousSnapshotManagerTest {
                 tempDir, testChunkSize, requestedChunks);
 
         SnapshotChunkRequest scr = new SnapshotChunkRequest(3, 5, 0, requestedChunks);
-        manager.transferTo(null, scr, 0, 0, dest);
+        manager.transferTo(null, scr, dest);
 
         assertThat(sendLatch.await(5, SECONDS)).isTrue();
         assertThat(chunkCount.get()).isEqualTo(actualChunks);
@@ -832,7 +843,7 @@ public class AsynchronousSnapshotManagerTest {
 
                 DataInput in = new DataInputStream(new BufferedInputStream(snapshot));
                 PersistentState restored = new PersistentState();
-                restored.readFrom(in);
+                SnapshotPreamble.readFrom(in, restored);
                 assertThat(restored.getMembers()).containsExactlyInAnyOrderElementsOf(MEMBERS);
                 assertThat(in.readInt()).isEqualTo(42);
             }
@@ -887,7 +898,7 @@ public class AsynchronousSnapshotManagerTest {
 
                 DataInput in = new DataInputStream(new BufferedInputStream(snapshot));
                 PersistentState restored = new PersistentState();
-                restored.readFrom(in);
+                SnapshotPreamble.readFrom(in, restored);
                 assertThat(in.readInt()).isEqualTo(20);
             }
         }
@@ -968,15 +979,20 @@ public class AsynchronousSnapshotManagerTest {
     }
 
     private static ByteBuffer createSnapshotBuffer(PersistentState ps, int value) throws Exception {
+        return createSnapshotBuffer(new SnapshotPreamble(0, 0), ps, value);
+    }
+
+    private static ByteBuffer createSnapshotBuffer(SnapshotPreamble preamble, PersistentState ps, int value)
+            throws Exception {
         ByteArrayDataOutputStream out = new ByteArrayDataOutputStream(256, true);
-        ps.writeTo(out);
+        preamble.writeTo(out, ps);
         out.writeInt(value);
         return ByteBuffer.wrap(out.buffer(), 0, out.position());
     }
 
     private static byte[] createPaddedSnapshot(PersistentState ps, int value, int minSize) throws Exception {
         ByteArrayDataOutputStream out = new ByteArrayDataOutputStream(minSize * 2, true);
-        ps.writeTo(out);
+        new SnapshotPreamble(0, 0).writeTo(out, ps);
         out.writeInt(value);
         while (out.position() < minSize) {
             out.writeInt(out.position());

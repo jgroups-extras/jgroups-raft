@@ -14,6 +14,7 @@ import org.jgroups.protocols.raft.internal.snapshot.messages.SnapshotChunkRespon
 import org.jgroups.protocols.raft.internal.snapshot.messages.SnapshotMetadataRequest;
 import org.jgroups.raft.AsyncSnapshot;
 import org.jgroups.raft.SnapshotHandle;
+import org.jgroups.util.CompletableFutures;
 import org.jgroups.util.Util;
 
 import java.io.BufferedInputStream;
@@ -22,6 +23,7 @@ import java.io.DataInput;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.channels.Channels;
@@ -30,6 +32,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executor;
 
@@ -101,10 +104,12 @@ final class AsynchronousSnapshotManager implements SnapshotManager {
     }
 
     @Override
-    public boolean create(long commitIndex, PostCreateAction action) throws Exception {
+    public CompletionStage<Void> create(long commitIndex, PostCreateAction action) throws Exception {
         if (inProgress)
-            return false;
+            return CompletableFutures.completedNull();
 
+        // Acquire preamble first, if reading from log throws it doesn't leave progress flag set.
+        SnapshotPreamble preamble = SnapshotPreamble.covering(log, commitIndex);
         inProgress = true;
         OutputStream out;
         FileChannel channel;
@@ -128,7 +133,7 @@ final class AsynchronousSnapshotManager implements SnapshotManager {
 
         // Ensure the internal Raft state is serialized in the current event loop thread before delegating.
         DataOutputStream dos = new DataOutputStream(out);
-        persistentState.writeTo(dos);
+        preamble.writeTo(dos, persistentState);
         dos.flush();
 
         SnapshotHandle handle;
@@ -144,9 +149,10 @@ final class AsynchronousSnapshotManager implements SnapshotManager {
         try {
             // We dispatch only the state machine serialization to a background thread.
             // The provided action run at the end is guaranteed to run in the event loop.
+            CompletableFuture<Void> cf = new CompletableFuture<>();
             Executor executor = eventLoop.executor();
-            executor.execute(new BackgroundSnapshotRunnable(commitIndex, channel, out, action, handle));
-            return true;
+            executor.execute(new BackgroundSnapshotRunnable(commitIndex, channel, out, action, handle, cf));
+            return cf.minimalCompletionStage();
         } catch (Exception e) {
             LOG.error("Failed submitting asynchronous snapshot task", e);
             inProgress = false;
@@ -158,16 +164,20 @@ final class AsynchronousSnapshotManager implements SnapshotManager {
     }
 
     @Override
-    public void transferTo(Message message, RaftHeader hdr, long lastIndex, long lastTerm, Address dest) throws Exception {
+    public void transferTo(Message message, RaftHeader hdr, Address dest) throws Exception {
         // The transfer mechanism is executed only at the Raft leader.
         // The followers are the ones requesting the snapshot from the leader when they lag behind.
         // If this is the first request, the leader only submits to the follower information about the snapshot.
         // The follower is then responsible to continue requesting chunks of the snapshot, the leader doesn't hold any state for that.
         if (hdr == null) {
+            SnapshotPreamble preamble;
+            try (InputStream snapshot = log.getSnapshot()) {
+                preamble = SnapshotPreamble.readFrom(new DataInputStream(snapshot));
+            }
             long totalSize = log.snapshotSize();
 
-            LOG.debug("Sending snapshot metadata to %s (index=%d, term=%d, size=%d)", dest, lastIndex, lastTerm, totalSize);
-            sender.sendMetadata(dest, log.currentTerm(), lastIndex, lastTerm, totalSize);
+            LOG.debug("Sending snapshot metadata to %s (%s, size=%d)", dest, preamble, totalSize);
+            sender.sendMetadata(dest, log.currentTerm(), preamble.index(), preamble.term(), totalSize);
             return;
         }
 
@@ -238,6 +248,20 @@ final class AsynchronousSnapshotManager implements SnapshotManager {
         }
 
         LOG.warn("Unexpected header type in async install: %s", hdr);
+    }
+
+    @Override
+    public SnapshotPreamble restore() throws Exception {
+        try (InputStream snapshot = log.getSnapshot()) {
+            if (snapshot == null)
+                return new SnapshotPreamble(0, 0);
+
+            DataInput in = new DataInputStream(new BufferedInputStream(snapshot));
+            SnapshotPreamble preamble = SnapshotPreamble.readFrom(in, persistentState);
+            asyncSnapshot.readContentFrom(in);
+            LOG.debug("Restored state machine from snapshot: %s", preamble);
+            return preamble;
+        }
     }
 
     /**
@@ -369,7 +393,7 @@ final class AsynchronousSnapshotManager implements SnapshotManager {
 
             transfer.channel.position(0);
             DataInput in = new DataInputStream(new BufferedInputStream(Channels.newInputStream(transfer.channel)));
-            persistentState.readFrom(in);
+            SnapshotPreamble.readFrom(in, persistentState);
             asyncSnapshot.readContentFrom(in);
 
             // Copies the temporary file holding the snapshot chunks into its final location.
@@ -417,16 +441,19 @@ final class AsynchronousSnapshotManager implements SnapshotManager {
         private final DataOutputStream out;
         private final OutputStream originalOut;
         private final SnapshotHandle handle;
+        private final CompletableFuture<Void> done;
         private final PostCreateAction action;
         private final long commitIndex;
 
-        private BackgroundSnapshotRunnable(long commitIndex, FileChannel channel, OutputStream out, PostCreateAction action, SnapshotHandle handle) {
+        private BackgroundSnapshotRunnable(long commitIndex, FileChannel channel, OutputStream out, PostCreateAction action,
+                                           SnapshotHandle handle, CompletableFuture<Void> done) {
             this.commitIndex = commitIndex;
             this.channel = channel;
             this.out = new DataOutputStream(new BufferedOutputStream(out, DEFAULT_BUFFER_SIZE));
             this.originalOut = out;
             this.action = action;
             this.handle = handle;
+            this.done = done;
         }
 
         @Override
@@ -483,6 +510,12 @@ final class AsynchronousSnapshotManager implements SnapshotManager {
                     inProgress = false;
                     handle.release();
                     deleteSnapshotWriteFile(channel, out);
+                    // Completed last, so a caller can start a new snapshot right away.
+                    if (t != null) {
+                        done.completeExceptionally(t);
+                    } else {
+                        done.complete(null);
+                    }
                 });
             } catch (Exception e) {
                 LOG.error("Failed creating asynchronous snapshot", e);
@@ -490,6 +523,7 @@ final class AsynchronousSnapshotManager implements SnapshotManager {
                 inProgress = false;
                 handle.release();
                 deleteSnapshotWriteFile(channel, out);
+                done.completeExceptionally(e);
             }
         }
     }

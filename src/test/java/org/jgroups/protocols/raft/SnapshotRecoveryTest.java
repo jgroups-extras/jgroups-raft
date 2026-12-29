@@ -1,0 +1,451 @@
+package org.jgroups.protocols.raft;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.jgroups.raft.testfwk.RaftTestUtils.eventually;
+
+import org.jgroups.Global;
+import org.jgroups.View;
+import org.jgroups.protocols.raft.AsyncSnapshotTransferTest.AsyncCounterStateMachine;
+import org.jgroups.raft.StateMachine;
+import org.jgroups.raft.testfwk.RaftCluster;
+import org.jgroups.raft.testfwk.RaftNode;
+import org.jgroups.raft.tests.harness.BaseRaftClusterTest;
+import org.jgroups.raft.util.CounterStateMachine;
+import org.jgroups.stack.Protocol;
+import org.jgroups.util.Bits;
+
+import java.io.IOException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
+
+import org.testng.annotations.AfterMethod;
+import org.testng.annotations.BeforeMethod;
+import org.testng.annotations.DataProvider;
+import org.testng.annotations.Test;
+
+/**
+ * Verifies that a snapshot says which entries it covers, so a node applies every committed command once.
+ *
+ * <p>
+ * A and B use working logs. To simulate a crash, C joins with a log that fails the storage operation where the process
+ * would die. C is then restarted on a working log over the same files, as a real restart would find them.
+ * </p>
+ */
+@Test(groups = Global.FUNCTIONAL, singleThreaded = true)
+public class SnapshotRecoveryTest extends BaseRaftClusterTest<RaftCluster> {
+
+    private static final int TERM = 5;
+
+    private Supplier<StateMachine> stateMachineFactory;
+    // The log of the next node created.
+    private Class<? extends Log> logClass;
+
+    {
+        clusterSize = 3;
+        recreatePerMethod = true;
+        createManually = true;
+    }
+
+    /**
+     * Provides the two ways a state machine can take a snapshot.
+     *
+     * @return pairs of a name for the report and a factory of state machines.
+     */
+    @DataProvider
+    static Object[][] stateMachines() {
+        Supplier<StateMachine> synchronous = CounterStateMachine::new;
+        Supplier<StateMachine> asynchronous = AsyncCounterStateMachine::new;
+        return new Object[][] {
+                {"synchronous", synchronous},
+                {"asynchronous", asynchronous},
+        };
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    protected void passDataProviderParameters(Object[] args) {
+        stateMachineFactory = (Supplier<StateMachine>) args[1];
+    }
+
+    @Override
+    protected RaftCluster createNewMockCluster() {
+        return new RaftCluster();
+    }
+
+    @Override
+    protected void amendRAFTConfiguration(RAFT raft) {
+        raft.stateMachine(stateMachineFactory.get())
+                .synchronous(true)
+                .resendInterval(600_000);
+    }
+
+    @Override
+    protected String getRaftLogClass() {
+        // Binary name, so a nested class can be loaded by name.
+        return logClass.getName();
+    }
+
+    @Override
+    protected Protocol[] baseProtocolStackForNode(String name) throws Exception {
+        return new Protocol[] {
+                createNewRaft(name),
+                createRedirect()
+        };
+    }
+
+    /**
+     * Creates A and B on working logs, with A as leader.
+     *
+     * @throws Exception if the cluster cannot be created.
+     */
+    @BeforeMethod
+    protected void init() throws Exception {
+        logClass = FileBasedLog.class;
+        createCluster(2);
+
+        View view = createView(1, 0, 1);
+        cluster.handleView(view);
+
+        raft(0).setLeaderAndTerm(address(0), TERM);
+        raft(1).setLeaderAndTerm(address(0), TERM);
+    }
+
+    /**
+     * Stops the nodes and deletes their logs.
+     *
+     * @throws Exception if the cluster cannot be destroyed.
+     */
+    @AfterMethod(alwaysRun = true)
+    protected void destroy() throws Exception {
+        destroyCluster();
+    }
+
+    /**
+     * A crash after the snapshot is stored and before the log is truncated must not apply a command twice on restart.
+     *
+     * <p>
+     * The snapshot already contains the effect of every committed command. Replaying the entries still in the log on
+     * top of it would apply them again.
+     * </p>
+     *
+     * @param kind how the state machine takes snapshots, shown in the report.
+     * @param factory creates the state machine of each node.
+     * @throws Exception if the cluster fails outside the simulated crash.
+     */
+    @Test(dataProvider = "stateMachines")
+    public void testRestartAfterFailedTruncate(@SuppressWarnings("unused") String kind,
+                                               @SuppressWarnings("unused") Supplier<StateMachine> factory)
+            throws Exception {
+        RAFT raftC = addMemberC(TruncateFailingLog.class);
+        add(1);
+        add(2);
+        add(3);
+        // A follower learns about the last commit only with the next request.
+        assertThat(counter(2)).isEqualTo(3);
+        long firstAppended = raftC.log().firstAppended();
+
+        // failsWithin also passes on a timeout.
+        // The exception type catches a snapshot that never finishes.
+        assertThat(raftC.snapshotAsync())
+                .as("The snapshot reports the failed truncation")
+                .failsWithin(10, TimeUnit.SECONDS)
+                .withThrowableOfType(ExecutionException.class);
+        assertThat(raftC.log().firstAppended())
+                .as("The crash happens before the log drops the entries the snapshot covers")
+                .isEqualTo(firstAppended);
+
+        restartWithWorkingLog(2);
+
+        assertThat(counter(2))
+                .as("Each committed command is applied once")
+                .isEqualTo(3);
+    }
+
+    /**
+     * A crash after an installed snapshot is stored and before the log is replaced must not apply a command twice on
+     * restart.
+     *
+     * <p>
+     * The follower's old log still holds entries the installed snapshot covers. Replaying them on top of the snapshot
+     * would apply them again.
+     * </p>
+     *
+     * @param kind how the state machine takes snapshots, shown in the report.
+     * @param factory creates the state machine of each node.
+     * @throws Exception if the cluster fails outside the simulated crash.
+     */
+    @Test(dataProvider = "stateMachines")
+    public void testRestartAfterFailedInstall(@SuppressWarnings("unused") String kind,
+                                              @SuppressWarnings("unused") Supplier<StateMachine> factory)
+            throws Exception {
+        RAFT raftA = raft(0);
+        RAFT raftC = addMemberC(ReinitializeFailingLog.class);
+        add(1);
+        add(2);
+        add(3);
+        long firstAppended = raftC.log().firstAppended();
+
+        // C misses the next commands.
+        // A then drops them from its log with a snapshot.
+        cluster.dropTrafficTo(address(2));
+        add(4);
+        add(5);
+        add(6);
+        raftA.snapshot();
+        cluster.clearDroppedTraffic();
+
+        awaitFailedInstall(raftA, raftC);
+        assertThat(raftC.log().firstAppended())
+                .as("C's log still holds the entries the snapshot covers")
+                .isEqualTo(firstAppended);
+
+        restartWithWorkingLog(2);
+
+        assertThat(raftC.canHandleRequests())
+                .as("A restart recovers the degraded node")
+                .isTrue();
+        assertThat(counter(2))
+                .as("Each committed command is applied once")
+                .isEqualTo(21);
+    }
+
+    /**
+     * A node restarting after a failed install must not apply again the entries the snapshot covers, when a leader
+     * sends them instead of the snapshot.
+     *
+     * <p>
+     * The failed install leaves the node's log behind its restored state. A leader that never truncated its log sends
+     * the missing entries, and applying them would repeat commands the snapshot already contains.
+     * </p>
+     *
+     * @param kind how the state machine takes snapshots, shown in the report.
+     * @param factory creates the state machine of each node.
+     * @throws Exception if the cluster fails outside the simulated crash.
+     */
+    @Test(dataProvider = "stateMachines")
+    public void testRestartAfterFailedInstallThenEntries(@SuppressWarnings("unused") String kind,
+                                                         @SuppressWarnings("unused") Supplier<StateMachine> factory)
+            throws Exception {
+        RAFT raftA = raft(0);
+        RAFT raftB = raft(1);
+        RAFT raftC = addMemberC(ReinitializeFailingLog.class);
+        add(raftA, 1);
+        add(raftA, 2);
+        add(raftA, 3);
+
+        // C misses the next commands.
+        // A then drops them from its log with a snapshot, B keeps them.
+        cluster.dropTrafficTo(address(2));
+        add(raftA, 4);
+        add(raftA, 5);
+        add(raftA, 6);
+        raftA.snapshot();
+        cluster.clearDroppedTraffic();
+
+        awaitFailedInstall(raftA, raftC);
+        restartWithWorkingLog(2);
+
+        // B becomes leader and still holds the entries the snapshot covers.
+        for (RAFT raft : new RAFT[] {raftA, raftB, raftC})
+            raft.setLeaderAndTerm(address(1), TERM + 1);
+        add(raftB, 7);
+
+        assertThat(eventually(() -> {
+            raftB.flushCommitTable(address(2));
+            return raftC.commitIndex() >= 7;
+        }, 10, TimeUnit.SECONDS))
+                .as("C commits the entry B added, its commit index is %d", raftC.commitIndex())
+                .isTrue();
+        assertThat(counter(2))
+                .as("Each committed command is applied once")
+                .isEqualTo(28);
+    }
+
+    /**
+     * A follower installing a snapshot must receive the term of the last entry the snapshot covers.
+     *
+     * <p>
+     * The leader commits more entries in a newer term after the snapshot. A snapshot labelled with the newer term
+     * leaves the follower's log with a different term than the leader's at the snapshot index. Raft requires two logs to
+     * agree at every index they both hold.
+     * </p>
+     *
+     * @param kind how the state machine takes snapshots, shown in the report.
+     * @param factory creates the state machine of each node.
+     * @throws Exception if the cluster fails.
+     */
+    @Test(dataProvider = "stateMachines")
+    public void testSnapshotSentWithItsTerm(@SuppressWarnings("unused") String kind,
+                                           @SuppressWarnings("unused") Supplier<StateMachine> factory)
+            throws Exception {
+        RAFT raftA = raft(0);
+        RAFT raftC = addMemberC(FileBasedLog.class);
+        add(1);
+        add(2);
+        add(3);
+
+        // C misses the next commands.
+        // A then drops them from its log with a snapshot at index 6, term 5.
+        cluster.dropTrafficTo(address(2));
+        add(4);
+        add(5);
+        add(6);
+        raftA.snapshot();
+
+        // A commits one more command in a newer term.
+        raftA.setLeaderAndTerm(address(0), TERM + 1);
+        raft(1).setLeaderAndTerm(address(0), TERM + 1);
+        add(7);
+        cluster.clearDroppedTraffic();
+
+        // C needs the snapshot and then entry 7.
+        assertThat(eventually(() -> {
+            raftA.flushCommitTable(address(2));
+            return counter(2) == 28;
+        }, 10, TimeUnit.SECONDS))
+                .as("C catches up past the snapshot, it has %d", counter(2))
+                .isTrue();
+        assertThat(raftC.entryTerm(6))
+                .as("C's log agrees with A's at the snapshot index")
+                .isEqualTo(raftA.entryTerm(6));
+    }
+
+    /**
+     * Adds C to the cluster with the given log.
+     *
+     * @param log the log class of C.
+     * @return the protocol of C.
+     * @throws Exception if C cannot be created.
+     */
+    private RAFT addMemberC(Class<? extends Log> log) throws Exception {
+        logClass = log;
+        createCluster();
+        cluster.handleView(createView(2, 0, 1, 2));
+        return raft(2);
+    }
+
+    /**
+     * Lets the leader catch the follower up until the follower fails to replace its log with the leader's snapshot.
+     *
+     * <p>
+     * The leader must hold only the snapshot for the entries the follower misses, and the follower must use
+     * {@link ReinitializeFailingLog}.
+     * </p>
+     *
+     * @param leader the leader sending the snapshot.
+     * @param follower the follower installing it.
+     */
+    private void awaitFailedInstall(RAFT leader, RAFT follower) {
+        // The number of rounds depends on how the follower answered while it was cut off.
+        assertThat(eventually(() -> {
+            try {
+                leader.flushCommitTable(follower.getAddress());
+            } catch (RaftLogException e) {
+                // The cluster delivers to the follower on this thread.
+                // An asynchronous install may have failed its log after the previous round.
+                // The follower then rethrows that failure here.
+            }
+            return !follower.canHandleRequests();
+        }, 10, TimeUnit.SECONDS))
+                .as("%s fails while replacing its log after storing the snapshot", follower.raftId())
+                .isTrue();
+    }
+
+    /**
+     * Restarts a node on a regular file log over the files the failing log left behind.
+     *
+     * <p>
+     * The node starts with a new, empty state machine and rebuilds it from its snapshot and log.
+     * </p>
+     *
+     * @param index the index of the node to restart.
+     * @throws Exception if the node cannot be started again.
+     */
+    private void restartWithWorkingLog(int index) throws Exception {
+        RaftNode node = node(index);
+        RAFT raft = raft(index);
+        node.stop();
+        raft.stateMachine(stateMachineFactory.get())
+                .stateMachineLoaded(false)
+                .logClass(FileBasedLog.class.getName())
+                // A null log makes the node open the log again from the log class.
+                .log(null);
+        node.start();
+    }
+
+    /**
+     * Submits an addition to A, the leader unless a test changes it, and waits for it to commit.
+     *
+     * @param delta the value to add to the counter.
+     * @throws Exception if the addition does not commit.
+     */
+    private void add(int delta) throws Exception {
+        add(raft(0), delta);
+    }
+
+    /**
+     * Submits an addition to a leader and waits for it to commit.
+     *
+     * @param leader the current leader.
+     * @param delta the value to add to the counter.
+     * @throws Exception if the addition does not commit.
+     */
+    private static void add(RAFT leader, int delta) throws Exception {
+        byte[] buf = new byte[Integer.BYTES];
+        Bits.writeInt(delta, buf, 0);
+        CompletableFuture<byte[]> f = leader.setAsync(buf, 0, buf.length);
+        f.get(10, TimeUnit.SECONDS);
+    }
+
+    /**
+     * Returns the counter of a node's state machine.
+     *
+     * @param index the index of the node.
+     * @return the current value of the counter.
+     */
+    private int counter(int index) {
+        // Both state machines count the same way and differ only in how they take snapshots.
+        StateMachine sm = raft(index).stateMachine();
+        if (sm instanceof AsyncCounterStateMachine async)
+            return async.counter();
+        return ((CounterStateMachine) sm).counter();
+    }
+
+    /**
+     * A file log whose truncation always fails, as if the process died right before it.
+     */
+    public static final class TruncateFailingLog extends FileBasedLog {
+
+        /**
+         * Always fails, leaving the log as it was.
+         *
+         * @param indexExclusive ignored.
+         * @throws IOException always.
+         */
+        @Override
+        public void truncate(long indexExclusive) throws IOException {
+            throw new IOException("Simulated crash before truncating the log");
+        }
+    }
+
+    /**
+     * A file log that always fails to replace its entries after a snapshot install, as if the process died right
+     * before it.
+     */
+    public static final class ReinitializeFailingLog extends FileBasedLog {
+
+        /**
+         * Always fails, leaving the log as it was.
+         *
+         * @param index ignored.
+         * @param entry ignored.
+         * @throws IOException always.
+         */
+        @Override
+        public void reinitializeTo(long index, LogEntry entry) throws IOException {
+            throw new IOException("Simulated crash before replacing the log");
+        }
+    }
+}

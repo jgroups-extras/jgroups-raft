@@ -165,9 +165,13 @@ The `SnapshotManager` sends the snapshot; which implementation is used depends o
 
 * Synchronous: the leader sends the whole snapshot in a single `InstallSnapshotRequest`, carrying
   last-included-index and last-included-term
-* Asynchronous (the state machine supports async snapshots): the leader sends a `SnapshotMetadataRequest` with the
-  snapshot size. P then pulls the snapshot in chunks with `SnapshotChunkRequest`, and the leader answers each with a
-  `SnapshotChunkResponse`. P drives the transfer, so it controls how much data is in flight
+* Asynchronous (the state machine supports async snapshots): the leader sends a `SnapshotMetadataRequest` with
+  last-included-index, last-included-term and the snapshot size. P then pulls the snapshot in chunks with
+  `SnapshotChunkRequest`, and the leader answers each with a `SnapshotChunkResponse`. P drives the transfer, so it
+  controls how much data is in flight
+
+In both cases, last-included-index and last-included-term come from the snapshot itself, never from the leader's log.
+The log design explains why.
 
 The reasons for the asynchronous model are in the async snapshots explanation of the manual.
 

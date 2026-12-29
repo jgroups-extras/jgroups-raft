@@ -5,6 +5,7 @@ import org.jgroups.protocols.raft.FileBasedLog;
 import org.jgroups.protocols.raft.Log;
 import org.jgroups.protocols.raft.LogEntry;
 import org.jgroups.protocols.raft.PersistentState;
+import org.jgroups.protocols.raft.internal.snapshot.SnapshotPreamble;
 import org.jgroups.raft.blocks.CounterService;
 
 import java.io.BufferedInputStream;
@@ -80,8 +81,9 @@ public class AnalyzeLog {
                     if (sn != null) {
                         persistent_state=new PersistentState();
                         DataInput snapshot = new DataInputStream(new BufferedInputStream(sn));
-                        persistent_state.readFrom(snapshot);
-                        System.out.printf("----------%npersistent state: %n%s%n-----------%n", persistent_state);
+                        SnapshotPreamble preamble = SnapshotPreamble.readFrom(snapshot, persistent_state);
+                        System.out.printf("----------%ncovers index %d (term %d)%npersistent state: %n%s%n-----------%n",
+                                preamble.index(), preamble.term(), persistent_state);
                         System.out.printf("----------%nsnapshot: %s%n-----------%n", snapshot_reader.apply(snapshot));
                     }
                 }

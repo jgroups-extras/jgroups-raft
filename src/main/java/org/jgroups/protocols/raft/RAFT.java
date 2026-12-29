@@ -20,6 +20,7 @@ import org.jgroups.protocols.raft.internal.request.DownRequest;
 import org.jgroups.protocols.raft.internal.request.RequestFactory;
 import org.jgroups.protocols.raft.internal.request.UpRequest;
 import org.jgroups.protocols.raft.internal.snapshot.SnapshotManager;
+import org.jgroups.protocols.raft.internal.snapshot.SnapshotPreamble;
 import org.jgroups.protocols.raft.internal.snapshot.messages.SnapshotChunkRequest;
 import org.jgroups.protocols.raft.internal.snapshot.messages.SnapshotChunkResponse;
 import org.jgroups.protocols.raft.internal.snapshot.messages.SnapshotMetadataRequest;
@@ -46,11 +47,7 @@ import org.jgroups.util.ThreadFactory;
 import org.jgroups.util.Tuple;
 import org.jgroups.util.Util;
 
-import java.io.BufferedInputStream;
-import java.io.DataInput;
-import java.io.DataInputStream;
 import java.io.File;
-import java.io.InputStream;
 import java.net.InetAddress;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -440,9 +437,13 @@ public class RAFT extends Protocol implements Settable, DynamicMembership {
         return snapshot_batch_size;
     }
 
-    public RAFT         stateMachine(StateMachine sm) {
+    public RAFT stateMachine(StateMachine sm) {
         boolean load = state_machine == null && !state_machine_loaded;
-        this.state_machine=sm;
+        this.state_machine = sm;
+        // The snapshot manager restores the state machine, so it must exist before the restore below.
+        if (protocolStarted && sm != null)
+            this.snapshotManager = SnapshotManager.create(this, internal_state, raftEventLoop);
+
         if (load && protocolStarted) {
            try {
               initStateMachineFromLog();
@@ -450,8 +451,6 @@ public class RAFT extends Protocol implements Settable, DynamicMembership {
               log.warn("%s: failed to initialize state machine from log: %s", local_addr, e);
            }
         }
-        if (protocolStarted && sm != null)
-            this.snapshotManager = SnapshotManager.create(this, internal_state, raftEventLoop);
         return this;
     }
 
@@ -773,18 +772,18 @@ public class RAFT extends Protocol implements Settable, DynamicMembership {
     public void initStateMachineFromLog() throws Exception {
         if(state_machine == null || state_machine_loaded)
             return;
-        int snapshot_offset=0;  // 0 when no snapshot is present, 1 otherwise
-        try (InputStream sn  = log_impl.getSnapshot()) {
-            if (sn != null) {
-                DataInput in = new DataInputStream(new BufferedInputStream(sn));
-                internal_state.readFrom(in);
-                state_machine.readContentFrom(in);
-                snapshot_offset = 1;
-                log.debug("%s: initialized state machine from snapshot", local_addr);
-            }
-        }
 
-        long from=Math.max(1, log_impl.firstAppended()+snapshot_offset), to=commit_index, count=0;
+        SnapshotPreamble sp = snapshotManager.restore();
+        // A snapshot ahead of the commit index was installed, but the node stopped before replacing its log.
+        // Finishing the install makes the log continue after the snapshot.
+        if (sp.index() > commit_index) {
+            log_impl.reinitializeTo(sp.index(), new LogEntry(sp.term(), null));
+            commit_index = last_appended = sp.index();
+        }
+        // Entries up to the snapshot's index are already part of the restored state.
+        long from = sp.index() + 1;
+        long to = commit_index;
+        long count = 0;
         for(long i=from; i <= to; i++) {
             LogEntry log_entry=log_impl.get(i);
             if(log_entry == null) {
@@ -843,7 +842,8 @@ public class RAFT extends Protocol implements Settable, DynamicMembership {
         };
     }
 
-    @Override public void start() throws Exception {
+    @Override
+    public void start() throws Exception {
         super.start();
 
         Log userConfigured = log_impl;
@@ -878,10 +878,20 @@ public class RAFT extends Protocol implements Settable, DynamicMembership {
             lc.disable();
         log_impl = new RaftLogAdapter(lc, this::enterDegradedState);
 
+        // A restart recovers a degraded node.
+        // A reused log that already failed keeps the node degraded.
+        canHandleRequests = !(userConfigured instanceof RaftLogAdapter previous && previous.isPoisoned());
+
         last_appended=log_impl.lastAppended();
         commit_index=log_impl.commitIndex();
         raft_state.reload(log_impl);
         log.trace("%s: set last_appended=%d, commit_index=%d, current_state=%s", local_addr, last_appended, commit_index, raft_state);
+
+        // Only define the snapshot manager if there is a state machine to snapshot from/into.
+        // Otherwise, it'll be created when state machine is set.
+        // It restores the state machine, so it must exist before the restore below.
+        if (state_machine != null)
+            this.snapshotManager = SnapshotManager.create(this, internal_state, raftEventLoop);
 
         initStateMachineFromLog();
         if(!internal_state.getMembers().contains(raft_id))
@@ -889,11 +899,6 @@ public class RAFT extends Protocol implements Settable, DynamicMembership {
 
         curr_log_size=logSizeInBytes();
         log_impl.useFsync(_log_use_fsync);
-
-        // Only define the snapshot manager if there is a state machine to snapshot from/into.
-        // Otherwise, it'll be created when state machine is set.
-        if (state_machine != null)
-            this.snapshotManager = SnapshotManager.create(this, internal_state, raftEventLoop);
 
         runner.start();
         protocolStarted = true;
@@ -1161,8 +1166,7 @@ public class RAFT extends Protocol implements Settable, DynamicMembership {
             }
 
             try {
-                LogEntry last_committed_entry = log_impl.get(commitIndex());
-                snapshotManager.transferTo(msg, scr, scr.lastIncludedIndex(), last_committed_entry.term, msg.src());
+                snapshotManager.transferTo(msg, scr, msg.src());
             } catch (Exception e) {
                 log.error("%s: Failed serving snapshot chunks to %s", local_addr, msg.src(), e);
             }
@@ -1526,9 +1530,7 @@ public class RAFT extends Protocol implements Settable, DynamicMembership {
             return;
         }
 
-        LogEntry last_committed_entry = log_impl.get(commitIndex());
-        long firstSnapshotIndex = log_impl.firstAppended();
-        snapshotManager.transferTo(null, null, firstSnapshotIndex, last_committed_entry.term, dest);
+        snapshotManager.transferTo(null, null, dest);
     }
 
     /**
@@ -1618,18 +1620,13 @@ public class RAFT extends Protocol implements Settable, DynamicMembership {
         if (!canHandleRequests)
             throw new DegradedStateException("Node " + local_addr + " with id " + raft_id + " is in degraded state, cannot snapshot");
 
-        CompletableFuture<Void> cf = new CompletableFuture<>();
-        boolean started = snapshotManager.create(commitIndex(), capturedIndex -> {
+        return snapshotManager.create(commitIndex(), capturedIndex -> {
             log_impl.truncate(capturedIndex);
             // curr_log_size=logSizeInBytes();
             // this is faster than calling logSizeInBytes(), but may not be accurate: if commit-index is way
             // behind last-appended, then this may perform the next truncation later than it should
             curr_log_size=0;
-            cf.complete(null);
         });
-        if (!started)
-            cf.complete(null);
-        return cf;
     }
 
     /**

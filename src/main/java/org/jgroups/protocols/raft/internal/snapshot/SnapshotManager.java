@@ -10,6 +10,7 @@ import org.jgroups.raft.AsyncSnapshot;
 
 import java.nio.ByteBuffer;
 import java.nio.file.Path;
+import java.util.concurrent.CompletionStage;
 
 /**
  * Manages snapshot creation and transfer for a RAFT node.
@@ -79,32 +80,33 @@ public sealed interface SnapshotManager permits AsynchronousSnapshotManager, Syn
      *
      * <p>
      * Serializes the cluster internal state and the state machine contents, then delivers the result to the provided
-     * post-complete action. The action is responsible for persisting the snapshot to the log and performing any post-snapshot
-     * cleanup (e.g., log truncation, size counter reset).
+     * post-complete action. The action is responsible for persisting the snapshot to the log and performing any
+     * post-snapshot cleanup (e.g., log truncation, size counter reset).
      * </p>
      *
      * <p>
-     * If an asynchronous snapshot is already in progress, this method returns immediately without invoking the handler.
+     * The returned stage always completes. It completes normally once the snapshot is stored and the action has run,
+     * when a snapshot installed meanwhile makes this one obsolete, and right away when another snapshot is already in
+     * progress. It fails when the snapshot cannot be written or the action throws. Dependent actions may run on the
+     * event loop and must not block.
      * </p>
      *
      * @param commitIndex the commit index at the time the snapshot is requested
      * @param action      receives the serialized snapshot on the event loop
-     * @return <code>true</code> if taking a snapshot. <code>false</code>, otherwise.
-     * @throws Exception if snapshot creation fails synchronously
+     * @return a stage that completes when the snapshot is stored, discarded or skipped, and fails when it fails.
+     * @throws Exception if the snapshot cannot be started
      */
-    boolean create(long commitIndex, PostCreateAction action) throws Exception;
+    CompletionStage<Void> create(long commitIndex, PostCreateAction action) throws Exception;
 
     /**
      * Sends a snapshot to a lagging follower.
      *
      * @param message if there is an underlying message triggering the transfer. <code>null</code>, otherwise.
      * @param hdr the header associated with the provided message. Can be <code>null</code>
-     * @param lastIndex the last committed log index reflected in the snapshot
-     * @param lastTerm  the term of the last committed log entry
      * @param dest      the follower's address
      * @throws Exception if the snapshot cannot be read or the message cannot be sent
      */
-    void transferTo(Message message, RaftHeader hdr, long lastIndex, long lastTerm, Address dest) throws Exception;
+    void transferTo(Message message, RaftHeader hdr, Address dest) throws Exception;
 
     /**
      * Installs a snapshot received from the leader.
@@ -125,6 +127,20 @@ public sealed interface SnapshotManager permits AsynchronousSnapshotManager, Syn
      * @throws Exception if the snapshot cannot be installed
      */
     void install(ByteBuffer data, RaftHeader hdr, PostInstallAction action) throws Exception;
+
+    /**
+     * Restores the Raft state and the state machine from the snapshot stored in the log.
+     *
+     * <p>
+     * Call it on start, before any log entry is applied, from the thread starting the protocol. Without a stored
+     * snapshot nothing changes. When it throws, the state machine may be partially restored and must not be used.
+     * </p>
+     *
+     * @return the preamble of the stored snapshot, or one with index and term 0 when there is no snapshot. Entries up
+     *         to its index are already part of the restored state and must not be applied again.
+     * @throws Exception if the snapshot cannot be read or the state machine fails to restore it.
+     */
+    SnapshotPreamble restore() throws Exception;
 
     /**
      * Returns the metrics view for snapshot operations.

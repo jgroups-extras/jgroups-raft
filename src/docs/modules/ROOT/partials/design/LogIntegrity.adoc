@@ -137,7 +137,7 @@ The snapshot file uses a similar header scheme.
 | Reserved (zeros)
 
 | 8..N
-| Snapshot data (state machine dump)
+| Snapshot data (preamble, Raft state and state machine content, see the log design)
 
 | N+1..N+4
 | CRC-32C over the snapshot data
@@ -213,6 +213,9 @@ The transition is one-way and irreversible without a restart:
 . An `ERROR`-level message is logged once with the failure details.
 . The readiness API reports the node as live but not ready.
 . The JGroups channel remains connected. No view changes are triggered.
+
+Restarting the protocol ends the degraded state, also when it is restarted inside the same JVM.
+It stays degraded when the restart reuses the log instance that failed, because that log still rejects every write.
 
 === Why Not Auto-Recover?
 

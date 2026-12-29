@@ -11,12 +11,16 @@ import org.jgroups.protocols.raft.RaftHeader;
 import org.jgroups.raft.StateMachine;
 import org.jgroups.util.ByteArrayDataInputStream;
 import org.jgroups.util.ByteArrayDataOutputStream;
+import org.jgroups.util.CompletableFutures;
 import org.jgroups.util.Util;
 
+import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.DataInput;
+import java.io.DataInputStream;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
+import java.util.concurrent.CompletionStage;
 
 /**
  * Synchronous snapshot manager that blocks the calling thread for the entire duration of each operation.
@@ -57,20 +61,21 @@ final class SynchronousSnapshotManager implements SnapshotManager {
     }
 
     @Override
-    public boolean create(long commitIndex, PostCreateAction action) throws Exception {
+    public CompletionStage<Void> create(long commitIndex, PostCreateAction action) throws Exception {
         if (stateMachine == null)
             throw new IllegalStateException("State machine is not defined");
 
         try {
             LOG.debug("Taking snapshot");
             ByteArrayDataOutputStream out = new ByteArrayDataOutputStream(DEFAULT_BUFFER_SIZE, true);
-            persistentState.writeTo(out);
+            SnapshotPreamble.covering(log, commitIndex)
+                    .writeTo(out, persistentState);
             stateMachine.writeContentTo(out);
 
             log.setSnapshot(new ByteArrayInputStream(out.buffer(), 0, out.position()));
             action.onSnapshotDone(commitIndex);
             metrics.snapshotCreated();
-            return true;
+            return CompletableFutures.completedNull();
         } catch (Exception e) {
             metrics.snapshotFailedCreate();
             throw e;
@@ -78,14 +83,15 @@ final class SynchronousSnapshotManager implements SnapshotManager {
     }
 
     @Override
-    public void transferTo(Message message, RaftHeader hdr, long lastIndex, long lastTerm, Address dest) throws Exception {
+    public void transferTo(Message message, RaftHeader hdr, Address dest) throws Exception {
         byte[] data;
         try (InputStream snapshot = log.getSnapshot()) {
             data = snapshot.readAllBytes();
         }
 
-        LOG.debug("Sending snapshot (%s), to %s (%d - %d)", Util.printBytes(data.length), dest, lastIndex, lastTerm);
-        sender.send(dest, ByteBuffer.wrap(data), lastIndex, lastTerm);
+        SnapshotPreamble preamble = SnapshotPreamble.readFrom(new ByteArrayDataInputStream(data));
+        LOG.debug("Sending snapshot (%s), to %s (%s)", Util.printBytes(data.length), dest, preamble);
+        sender.send(dest, ByteBuffer.wrap(data), preamble.index(), preamble.term());
     }
 
     @Override
@@ -106,7 +112,7 @@ final class SynchronousSnapshotManager implements SnapshotManager {
         metrics.chunkTransferStarted();
         try {
             DataInput in = new ByteArrayDataInputStream(data);
-            persistentState.readFrom(in);
+            SnapshotPreamble.readFrom(in, persistentState);
             stateMachine.readContentFrom(in);
 
             // Persist the snapshot only after successfully recovering.
@@ -122,6 +128,20 @@ final class SynchronousSnapshotManager implements SnapshotManager {
         } catch (Exception e) {
             metrics.snapshotFailedInstall();
             throw e;
+        }
+    }
+
+    @Override
+    public SnapshotPreamble restore() throws Exception {
+        try (InputStream snapshot = log.getSnapshot()) {
+            if (snapshot == null)
+                return new SnapshotPreamble(0, 0);
+
+            DataInput in = new DataInputStream(new BufferedInputStream(snapshot));
+            SnapshotPreamble preamble = SnapshotPreamble.readFrom(in, persistentState);
+            stateMachine.readContentFrom(in);
+            LOG.debug("restored state machine from snapshot: %s", preamble);
+            return preamble;
         }
     }
 
