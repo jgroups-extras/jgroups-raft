@@ -15,6 +15,11 @@ import java.util.function.Supplier;
  * channel after joining the cluster. The coordinator answers with a {@link LeaderElected}.
  * </p>
  *
+ * <p>
+ * The header carries the sender's current term. A term above the coordinator's shows that the known leader is stale,
+ * and the coordinator elects a new leader above that term instead of answering.
+ * </p>
+ *
  * @author José Bolina
  * @since 2.0
  * @see BaseElection

@@ -59,16 +59,22 @@ voting is stopped and a LeaderElected message (with the new term and leader) is 
   This covers a coordinator that left before a leader was elected
   (https://github.com/jgroups-extras/jgroups-raft/issues/259[#259])
 - Leader: new members joined -> send a LeaderElected msg to new members
-- Non-coordinator: majority reached and joined the view or has no leader -> send RetrieveLeaderElected to the coordinator
+- Non-coordinator: majority reached and joined the view or has no leader -> send RetrieveLeaderElected(term) to the
+  coordinator
 - If the majority is lost -> stop the voting thread and set leader=null
 
 The majority counts only the voting members in the view.
 
-=== On reception of RetrieveLeaderElected (on coordinator)
+=== On reception of RetrieveLeaderElected(term) (on coordinator)
 
+- term > current_term -> current_term=term, leader=null, start the voting thread
 - No leader known -> ignore, the coordinator elects one
 - The sender is the known leader -> it restarted or stepped down: leader=null, start the voting thread
 - Otherwise -> reply with a LeaderElected msg (leader and term) to the sender
+
+A sender in a higher term shows that the known leader is stale, for example a leader that missed the views where it
+lost the majority.
+A sender without a term asks with term 0, which is ignored.
 
 === Voting thread
 

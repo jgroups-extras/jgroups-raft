@@ -246,8 +246,8 @@ public abstract class BaseElection extends Protocol {
             return;
         }
 
-        if (hdr instanceof RetrieveLeaderElected) {
-            handleRetrieveLeaderElected(msg.src());
+        if (hdr instanceof RetrieveLeaderElected rle) {
+            handleRetrieveLeaderElected(msg.src(), rle.currTerm());
             return;
         }
 
@@ -293,7 +293,28 @@ public abstract class BaseElection extends Protocol {
         }
     }
 
-    private void handleRetrieveLeaderElected(Address sender) {
+    /**
+     * Handles a member asking the coordinator for the leader and its term.
+     *
+     * <p>
+     * A sender in a higher term shows that the known leader is stale. The node then moves to that term, forgets the
+     * leader and, as coordinator, elects a new one above it. Otherwise, the coordinator replies with the known leader,
+     * or forgets a leader that is asking, because that leader restarted its stack.
+     * </p>
+     *
+     * @param sender The member asking for the leader.
+     * @param senderTerm The current term of the sender.
+     */
+    private void handleRetrieveLeaderElected(Address sender, long senderTerm) {
+        // Advancing the term drops the stale leader, which steps down if it is this node.
+        // Term = 0 means to step down the current leader, so let's add a check and avoid that.
+        if (senderTerm > 0 && raft.currentTerm(senderTerm) > 0) {
+            log.debug("%s: %s is in a higher term %d, starting new election", local_addr, sender, senderTerm);
+            if (isViewCoordinator())
+                startVotingThread();
+            return;
+        }
+
         Tuple<Address, Long> entry = raft.leaderAndTerm();
         Address leader = entry.val1();
         if (leader == null)
@@ -667,8 +688,11 @@ public abstract class BaseElection extends Protocol {
             return;
 
         Address coordinator = view.getCoord();
-        Message msg = new EmptyMessage(coordinator).putHeader(id, new RetrieveLeaderElected());
-        log.trace("%s -> %s: who's leader and term", local_addr, coordinator);
+        // The term tells the coordinator when this node reached a term it has not seen.
+        RetrieveLeaderElected req = new RetrieveLeaderElected();
+        req.currTerm(raft.currentTerm());
+        Message msg = new EmptyMessage(coordinator).putHeader(id, req);
+        log.trace("%s -> %s: who's leader and term (term=%d)", local_addr, coordinator, req.currTerm());
         down_prot.down(msg);
     }
 
