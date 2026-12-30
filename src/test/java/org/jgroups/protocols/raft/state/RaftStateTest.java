@@ -59,7 +59,7 @@ public class RaftStateTest {
     public void testHigherTermClearsLeaderAndVote() {
         Address leader = Util.createRandomAddress("A");
         state.tryAdvanceTermAndLeader(1, leader);
-        state.setVotedFor(leader);
+        state.voteFor(leader, 1);
 
         state.tryAdvanceTerm(2);
 
@@ -138,7 +138,7 @@ public class RaftStateTest {
         state.tryAdvanceTerm(1);
         Address candidate = Util.createRandomAddress("A");
 
-        state.setVotedFor(candidate);
+        assertThat(state.voteFor(candidate, 1)).isTrue();
 
         assertThat(state.votedFor()).isEqualTo(candidate);
     }
@@ -146,25 +146,37 @@ public class RaftStateTest {
     public void testSameVoteIsAccepted() {
         state.tryAdvanceTerm(1);
         Address candidate = Util.createRandomAddress("A");
-        state.setVotedFor(candidate);
+        state.voteFor(candidate, 1);
 
-        state.setVotedFor(candidate);
+        assertThat(state.voteFor(candidate, 1)).isTrue();
 
         assertThat(state.votedFor()).isEqualTo(candidate);
     }
 
-    public void testVoteToDifferentVoteThrows() {
+    public void testDifferentVoteIgnored() {
         state.tryAdvanceTerm(1);
         Address candidateA = Util.createRandomAddress("A");
         Address candidateB = Util.createRandomAddress("B");
-        state.setVotedFor(candidateA);
+        state.voteFor(candidateA, 1);
 
-        assertThatThrownBy(() -> state.setVotedFor(candidateB))
-                .isInstanceOf(IllegalStateException.class);
+        assertThat(state.voteFor(candidateB, 1)).isFalse();
+
+        assertThat(state.votedFor()).isEqualTo(candidateA);
     }
 
-    public void testSetVotedForRejectsNull() {
-        assertThatThrownBy(() -> state.setVotedFor(null))
+    public void testVoteInOldTermIgnored() {
+        state.tryAdvanceTerm(2);
+        Address candidate = Util.createRandomAddress("A");
+        mutator.clear();
+
+        assertThat(state.voteFor(candidate, 1)).isFalse();
+
+        assertThat(state.votedFor()).isNull();
+        assertThat(mutator.persistedVotes).isEmpty();
+    }
+
+    public void testVoteForRejectsNull() {
+        assertThatThrownBy(() -> state.voteFor(null, 1))
                 .isInstanceOf(NullPointerException.class);
     }
 
@@ -179,7 +191,7 @@ public class RaftStateTest {
         Address candidate = Util.createRandomAddress("A");
         mutator.clear();
 
-        state.setVotedFor(candidate);
+        state.voteFor(candidate, 1);
 
         assertThat(mutator.persistedVotes).containsExactly(candidate);
     }
@@ -196,10 +208,10 @@ public class RaftStateTest {
     public void testMutatorNotCalledOnUnchangedVote() {
         state.tryAdvanceTerm(1);
         Address candidate = Util.createRandomAddress("A");
-        state.setVotedFor(candidate);
+        state.voteFor(candidate, 1);
         mutator.clear();
 
-        state.setVotedFor(candidate);
+        state.voteFor(candidate, 1);
 
         assertThat(mutator.persistedVotes).isEmpty();
     }
@@ -215,7 +227,7 @@ public class RaftStateTest {
     public void testMutatorVoteClearedOnTermAdvance() {
         state.tryAdvanceTerm(1);
         Address candidate = Util.createRandomAddress("A");
-        state.setVotedFor(candidate);
+        state.voteFor(candidate, 1);
         mutator.clear();
 
         state.tryAdvanceTerm(2);
@@ -363,6 +375,57 @@ public class RaftStateTest {
         assertThat(successes.get()).isEqualTo(1);
         assertThat(failures.get()).isEqualTo(numThreads - 1);
         assertThat(state.leader()).isNotNull();
+    }
+
+    public void testConcurrentVotesHaveOneWinner() throws Exception {
+        state.tryAdvanceTerm(1);
+        mutator.clear();
+
+        int numThreads = 8;
+        CountDownLatch ready = new CountDownLatch(numThreads);
+        CountDownLatch go = new CountDownLatch(1);
+        CountDownLatch done = new CountDownLatch(numThreads);
+        List<Address> winners = Collections.synchronizedList(new ArrayList<>());
+        List<Throwable> errors = Collections.synchronizedList(new ArrayList<>());
+        List<Thread> threads = new ArrayList<>();
+
+        // Each thread asks for the vote of a different candidate in the same term.
+        for (int t = 0; t < numThreads; t++) {
+            Address candidate = Util.createRandomAddress(Character.toString('A' + t));
+            Thread thread = new Thread(() -> {
+                try {
+                    ready.countDown();
+                    assertThat(go.await(10, TimeUnit.SECONDS)).as("threads start together").isTrue();
+                    if (state.voteFor(candidate, 1))
+                        winners.add(candidate);
+                } catch (Throwable e) {
+                    errors.add(e);
+                } finally {
+                    done.countDown();
+                }
+            });
+            threads.add(thread);
+            thread.start();
+        }
+
+        try {
+            assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+            go.countDown();
+            assertThat(done.await(10, TimeUnit.SECONDS)).isTrue();
+        } finally {
+            // Release and stop every thread, even when an assertion fails.
+            go.countDown();
+            for (Thread thread : threads) {
+                thread.interrupt();
+                thread.join(TimeUnit.SECONDS.toMillis(10));
+            }
+        }
+        assertThat(threads).as("no thread outlives the test").noneMatch(Thread::isAlive);
+
+        assertThat(errors).as("no vote throws").isEmpty();
+        assertThat(winners).as("one candidate gets the vote").hasSize(1);
+        assertThat(state.votedFor()).as("the recorded vote is the winner").isEqualTo(winners.get(0));
+        assertThat(mutator.persistedVotes).as("only the winner is persisted").containsExactly(winners.get(0));
     }
 
     private static class RecordingMutator implements RaftStateMutator {

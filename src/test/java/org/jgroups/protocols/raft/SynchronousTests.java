@@ -717,7 +717,7 @@ public class SynchronousTests extends BaseRaftClusterTest<RaftCluster> {
         // Every node moves to term 25 with A as leader, and C votes for A.
         for (int i = 0; i < 3; i++)
             raft(i).setLeaderAndTerm(address(0), 25);
-        raftC.votedFor(address(0));
+        raftC.voteFor(address(0), 25);
 
         // A catches C up with the entries of term 20.
         assertThat(eventually(() -> {

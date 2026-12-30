@@ -349,13 +349,6 @@ public abstract class BaseElection extends Protocol {
                 throw new IllegalStateException("Unknown term result: " + result);
         }
 
-        Address voted_for = raft.votedFor();
-        if (voted_for != null && !voted_for.equals(sender)) {
-            log.trace("%s: already voted (for %s) in term %d; dropping vote request from %s",
-                    local_addr, voted_for, new_term, sender);
-            return;
-        }
-
         if (!raft.members().contains(raft.raftId())) {
             log.trace("%s: is a learner, it does not vote; dropping request from %s",
                     local_addr, sender);
@@ -365,7 +358,13 @@ public abstract class BaseElection extends Protocol {
         Log log_impl = raft.log();
         if (log_impl == null)
             return;
-        raft.votedFor(sender);
+
+        // Checking and recording the vote is one step so concurrent requests in the term cast a single vote.
+        if (!raft.voteFor(sender, new_term)) {
+            log.trace("%s: did not vote for %s in term %d (voted for %s, current term %d); dropping vote request",
+                    local_addr, sender, new_term, raft.votedFor(), raft.currentTerm());
+            return;
+        }
         long my_last_index = raft.lastAppended();
         long my_last_term = raft.entryTerm(my_last_index);
         sendVoteResponse(sender, new_term, my_last_term, my_last_index);

@@ -95,9 +95,14 @@ The thread also stops on shutdown, or when it was asked to stop and either the m
 * If the node is in the degraded state -> drop the request
 * If term < current_term -> drop the request
 * If term > current_term -> current_term=term, voted-for=null
-* If voted-for != null and voted-for != vote requester -> drop the request (already voted in this term)
 * If the node is a learner -> drop the request
+* If voted-for != null and voted-for != vote requester -> drop the request (already voted in this term)
 * Otherwise: set voted-for=vote requester and send a VoteResponse(term, last log term, last log index) back
+
+Checking voted-for and setting it is one atomic step in the term of the request.
+Overlapping views, such as during a merge, can have two coordinators ask for votes in the same term at the same time.
+The node votes for one of them and drops the other request.
+A request whose term the node has already left records no vote.
 
 Dropped requests get no response at all; the coordinator counts only the responses it receives.
 

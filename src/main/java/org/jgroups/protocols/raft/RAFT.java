@@ -657,9 +657,20 @@ public class RAFT extends Protocol implements Settable, DynamicMembership {
         return raft_state.tryAdvanceTerm(new_term);
     }
 
-    public RAFT votedFor(Address mbr) {
-        raft_state.setVotedFor(mbr);
-        return this;
+    /**
+     * Votes for the candidate in the term.
+     *
+     * <p>
+     * The node votes only when the term is its current term and it has not voted for another member in that term.
+     * A new vote is written to disk before the method returns.
+     * </p>
+     *
+     * @param candidate The member asking for the vote.
+     * @param term The term of the vote request.
+     * @return <code>true</code> if the node votes for the candidate in the term, <code>false</code> otherwise.
+     */
+    public boolean voteFor(Address candidate, long term) {
+        return raft_state.voteFor(candidate, term);
     }
 
     @ManagedAttribute(description="The current role")

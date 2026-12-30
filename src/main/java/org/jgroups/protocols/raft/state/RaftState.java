@@ -128,7 +128,8 @@ public class RaftState {
 
                 term = newTerm;
                 saveTerm = true;
-                saveVote = setVotedFor(null, false);
+                saveVote = votedFor != null;
+                votedFor = null;
                 // To not invoke the leader change listener twice.
                 this.leader = null;
             }
@@ -166,16 +167,34 @@ public class RaftState {
     }
 
     /**
-     * Set the vote in the current term.
-     * <p>
-     * Follows the same logic as {@link #setLeader(Address)}. The vote is also written to disk.
+     * Votes for the candidate in the term.
      *
-     * @param votedFor The vote in the current term.
-     * @throws IllegalStateException If trying to update between different votes within the same term.
+     * <p>
+     * The node votes only when the term is its current term and it has not voted for another member in that term.
+     * The check and the vote are one atomic step against concurrent votes and term changes. A new vote is written to
+     * disk before the method returns.
+     * </p>
+     *
+     * @param candidate The member asking for the vote.
+     * @param term The term of the vote request.
+     * @return <code>true</code> if the node votes for the candidate in the term, <code>false</code> otherwise.
+     * @throws NullPointerException If the candidate is <code>null</code>.
      */
-    public void setVotedFor(Address votedFor) {
-        Objects.requireNonNull(votedFor, "Voted for must not be null");
-        setVotedFor(votedFor, true);
+    public boolean voteFor(Address candidate, long term) {
+        Objects.requireNonNull(candidate, "Candidate must not be null");
+        synchronized (this) {
+            if (term != this.term) return false;
+            // A repeat vote for the same candidate needs no new write.
+            if (votedFor != null) return Objects.equals(votedFor, candidate);
+            votedFor = candidate;
+        }
+
+        if (LOG.isTraceEnabled())
+            LOG.trace("voted for %s in term %d", candidate, term);
+
+        // Reads the vote again because a concurrent term advance may have cleared it.
+        mutator.votedFor(votedFor());
+        return true;
     }
 
     /**
@@ -190,26 +209,6 @@ public class RaftState {
                 setLeader(null);
             }
         }
-    }
-
-    private boolean setVotedFor(Address votedFor, boolean save) {
-        synchronized (this) {
-            if (votedFor != null && this.votedFor != null && !Objects.equals(votedFor, this.votedFor))
-                throw new IllegalStateException(String.format("Changing vote %s to %s illegally", this.votedFor, votedFor));
-
-            // If it is the same object, returns null as there is no need to flush to disk.
-            if (Objects.equals(this.votedFor, votedFor)) return false;
-            this.votedFor = votedFor;
-        }
-
-        if (votedFor != null && LOG.isTraceEnabled()) {
-            LOG.trace("voted for %s in term %d", votedFor, currentTerm());
-        }
-
-        if (save) {
-            mutator.votedFor(votedFor());
-        }
-        return true;
     }
 
     @Override
