@@ -19,7 +19,8 @@ import java.util.function.ObjLongConsumer;
  * <ul>
  *   <li><b>Entries</b>: an ordered, 1-based sequence of {@link LogEntry} records appended during replication.</li>
  *   <li><b>Election metadata</b>: the current term ({@link #currentTerm(long)}) and the candidate voted for in that
- *       term ({@link #votedFor(Address)}). These values must survive restarts to preserve Raft's single-vote-per-term invariant.</li>
+ *       term ({@link #votedFor(Address)}). These values must survive restarts to preserve Raft's single-vote-per-term invariant.
+ *       Only {@link #currentTerm(long)} changes the term, and the operations on entries and snapshots keep it.</li>
  *   <li><b>Snapshot</b>: a point-in-time capture of the state machine, used to compact the log.</li>
  * </ul>
  *
@@ -260,8 +261,8 @@ public interface Log extends Closeable {
     void reinitializeTo(long index, LogEntry entry) throws IOException;
 
     /**
-     * Deletes all entries at and after {@code start_index}. Updates {@link #lastAppended()} and
-     * {@link #currentTerm()} to reflect the remaining log.
+     * Deletes all entries at and after {@code start_index}. Updates {@link #lastAppended()} to reflect the remaining
+     * log.
      *
      * @param start_index the first index to delete (inclusive)
      * @throws IOException if the deletion cannot be completed

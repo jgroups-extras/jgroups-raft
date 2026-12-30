@@ -180,10 +180,7 @@ public class FileBasedLog implements Log {
       assert index > firstAppended();
       assert index > commitIndex();
       LogEntryStorage storage = checkLogEntryStorageStarted();
-      long term = storage.write(index, entries);
-      if (currentTerm != term) {
-         currentTerm(term);
-      }
+      storage.write(index, entries);
       return lastAppended();
    }
 
@@ -221,12 +218,6 @@ public class FileBasedLog implements Log {
       // update commit index
       metadataStorage.setCommitIndex(index);
       commitIndex = index;
-
-      // update term
-      if (currentTerm != entry.term()) {
-         metadataStorage.setCurrentTerm(entry.term());
-         currentTerm = entry.term();
-      }
    }
 
    @Override
@@ -235,7 +226,7 @@ public class FileBasedLog implements Log {
       assert start_index >= firstAppended();
 
       LogEntryStorage storage = checkLogEntryStorageStarted();
-      currentTerm(storage.removeNew(start_index));
+      storage.removeNew(start_index);
    }
 
    @Override

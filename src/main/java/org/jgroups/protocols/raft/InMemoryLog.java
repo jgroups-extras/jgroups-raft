@@ -150,13 +150,11 @@ public class InMemoryLog implements Log {
 
     @Override
     public long append(long index, LogEntries entries) {
-        long candidate_term = entries.entries.get(entries.size() - 1).term;
         long candidate_last = index + entries.size() - 1;
         for (LogEntry entry : entries) {
             this.entries.add(entry);
         }
         last_appended = Math.max(last_appended, candidate_last);
-        current_term = Math.max(current_term, candidate_term);
         return last_appended;
     }
 
@@ -189,7 +187,6 @@ public class InMemoryLog implements Log {
             return;
         }
 
-        current_term = entry.term();
         // Start a new ring at the snapshot index so ring positions keep matching Raft indexes, whatever it was before.
         // The new ring should also allow the previous instance to be garbage collected.
         entries = new ArrayRingBuffer<>(16, index);
@@ -206,8 +203,6 @@ public class InMemoryLog implements Log {
         assert start_index > commit_index; // the commit index cannot go back!
 
         entries.dropTailTo(start_index);
-        LogEntry last = get(start_index - 1);
-        current_term = last != null ? last.term : 0;
         last_appended = start_index - 1;
         if (commit_index > last_appended)
             commit_index = last_appended;

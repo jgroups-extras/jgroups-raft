@@ -9,6 +9,8 @@ The log is the durable storage of a Raft node. It stores three kinds of data:
   applied to the state machine. Internal entries (membership changes) are flagged as such.
 * *Metadata*: the current term, the member voted for in that term, and the commit index.
   The term and vote must survive restarts to preserve the single-vote-per-term rule.
+  Only `currentTerm(long)` changes the term, and appending, removing or installing entries keeps it.
+  Entries can come from older terms, for example when a follower catches up, and the term must never decrease.
 * *Snapshot*: a point-in-time capture of the state machine, used to compact the log.
 
 Each node owns exactly one log. `RAFT` is its only writer, from the event loop, so implementations may assume a single
@@ -142,7 +144,7 @@ The index is capped at the commit index, so committed entries that are not in a 
 A snapshot can be taken before any entry is committed, so a truncation may have nothing to remove and leaves the log unchanged.
 
 `deleteAllEntriesStartingFrom(index)`::
-Removes the entries at and after `index`, and updates `last_appended` and the current term to the remaining log.
+Removes the entries at and after `index`, and updates `last_appended` to the remaining log.
 Used by a follower whose entries conflict with the leader's (see the AppendEntries design).
 Only entries above the commit index are ever deleted this way.
 

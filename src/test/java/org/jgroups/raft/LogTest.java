@@ -123,7 +123,7 @@ public class LogTest {
         log.votedFor(Util.createRandomAddress("A"));
         log.close();
         log.init(filename, null);
-        assertIndices(0, 10, 10, 6);
+        assertIndices(0, 10, 10, 0);
         assertThat(log.votedFor().toString()).isEqualTo(Util.createRandomAddress("A").toString());
     }
 
@@ -133,7 +133,7 @@ public class LogTest {
         byte[] buf=new byte[10];
         LogEntries entries=LogEntries.create(new LogEntry(5, buf), new LogEntry(5, buf));
         log.append(1, entries);
-        assertIndices(0, 2, 0, 5);
+        assertIndices(0, 2, 0, 0);
     }
 
     public void testAppendMultipleEntries(Log log) throws Exception {
@@ -142,13 +142,13 @@ public class LogTest {
         byte[] buf=new byte[10];
         LogEntries le=new LogEntries().add(new LogEntry(1, buf), new LogEntry(1, buf), new LogEntry(3, buf));
         log.append(1, le);
-        assertIndices(0,3,0,3);
+        assertIndices(0,3,0,0);
 
         le.clear();
         for(int i=0; i < 30; i++)
             le.add(new LogEntry(Math.max(3,i/2), buf));
         log.append(4, le);
-        assertIndices(0, 33, 0, 29/2);
+        assertIndices(0, 33, 0, 0);
     }
 
     public void testAppendMultipleEntriesOneByOne(Log log) throws Exception {
@@ -159,7 +159,7 @@ public class LogTest {
         for(int i=0; i < 30; i++)
             le.add(new LogEntry(i+1, buf));
         log.append(1, le);
-        assertIndices(0,30,0,30);
+        assertIndices(0,30,0,0);
     }
 
     public void testDeleteEntriesInTheMiddle(Log log) throws Exception {
@@ -170,7 +170,7 @@ public class LogTest {
         log.commitIndex(5);
 
         log.deleteAllEntriesStartingFrom(6);
-        assertIndices(0,5,5,2);
+        assertIndices(0,5,5,0);
 
         for(int i=1; i <= 5; i++)
             assertThat(log.get(i)).isNotNull();
@@ -201,7 +201,7 @@ public class LogTest {
         log.commitIndex(10);
 
         log.deleteAllEntriesStartingFrom(11);
-        assertIndices(0, 10, 10, 3);
+        assertIndices(0, 10, 10, 0);
         for(int i=1; i <= 10; i++)
             assertThat(log.get(i)).isNotNull();
         assertThat(log.get(11)).isNull();
@@ -215,7 +215,7 @@ public class LogTest {
         log.commitIndex(11);
 
         log.truncate(6);
-        assertIndices(6, 11, 11, 3);
+        assertIndices(6, 11, 11, 0);
         for(int i=1; i <= 5; i++)
             assertThat(log.get(i)).isNull();
         for(int i=6; i <= 11; i++)
@@ -230,7 +230,7 @@ public class LogTest {
         log.commitIndex(11);
 
         log.truncate(1);
-        assertIndices(1, 11, 11, 3);
+        assertIndices(1, 11, 11, 0);
         assertThat(log.get(1)).isNotNull();
     }
 
@@ -242,7 +242,7 @@ public class LogTest {
         log.commitIndex(11);
 
         log.truncate(11);
-        assertIndices(11, 11, 11, 3);
+        assertIndices(11, 11, 11, 0);
         for(int i=1; i <= 10; i++)
             assertThat(log.get(i)).isNull();
         assertThat(log.get(11)).isNotNull();
@@ -411,14 +411,40 @@ public class LogTest {
         for(int i=1; i <= 10; i++)
             le.add(new LogEntry(5, buf));
         log.append(1, le);
-        assertIndices(0, 10, 0, 5);
+        assertIndices(0, 10, 0, 0);
         log.reinitializeTo(5, new LogEntry(10, null));
-        assertIndices(5, 5, 5, 10);
+        assertIndices(5, 5, 5, 0);
         assertThat(log.size()).isEqualTo(1);
         long last=log.append(6, LogEntries.create(new LogEntry(15, null)));
         assertThat(last).isEqualTo(6);
         assertThat(log.size()).isEqualTo(2);
-        assertIndices(5,6,5,15);
+        assertIndices(5,6,5,0);
+    }
+
+    /**
+     * Log operations keep a term that is newer than the terms of the entries.
+     *
+     * <p>
+     * A follower moves to a new term before it receives entries from older terms.
+     * </p>
+     *
+     * @param log the log under test.
+     * @throws Exception if the log fails.
+     */
+    public void testOperationsKeepTerm(Log log) throws Exception {
+        this.log=log;
+        log.init(filename, null);
+        log.currentTerm(25);
+        byte[] buf=new byte[10];
+
+        append(log, 1, buf, 20, 20, 20, 20);
+        assertThat(log.currentTerm()).as("Appending entries keeps the term").isEqualTo(25);
+
+        log.deleteAllEntriesStartingFrom(3);
+        assertThat(log.currentTerm()).as("Deleting entries keeps the term").isEqualTo(25);
+
+        log.reinitializeTo(5, new LogEntry(20, null));
+        assertThat(log.currentTerm()).as("Installing a snapshot keeps the term").isEqualTo(25);
     }
 
     public void testAppendAfterReinitializePastLastAppended(Log log) throws Exception {
@@ -631,6 +657,7 @@ public class LogTest {
             softly.assertThat(log.firstAppended()).as("Incorrect first appended").isEqualTo(first_applied);
             softly.assertThat(log.lastAppended()).as("Incorrect last appended").isEqualTo(last_applied);
             softly.assertThat(log.commitIndex()).as("Incorrect commit index").isEqualTo(commit_index);
+            // Log operations keep the term set with currentTerm(long), whatever the term of the entries.
             softly.assertThat(log.currentTerm()).as("Incorrect current term").isEqualTo(current_term);
         });
     }

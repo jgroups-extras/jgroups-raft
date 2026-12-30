@@ -1,6 +1,7 @@
 package org.jgroups.protocols.raft;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.jgroups.raft.testfwk.RaftTestUtils.eventually;
 
 import org.jgroups.Address;
 import org.jgroups.Global;
@@ -689,6 +690,55 @@ public class SynchronousTests extends BaseRaftClusterTest<RaftCluster> {
         assertIndices(10, 9, 20, raft_b, raft_c);
         assertCommitTableIndeces(address(1), raft_a, 9, 10, 11);
         assertCommitTableIndeces(address(2), raft_a, 9, 10, 11);
+    }
+
+    /**
+     * A follower that catches up with entries from an older term restarts with its current term and vote.
+     *
+     * <p>
+     * A node that forgets its term after a restart could vote a second time in a term it already voted in.
+     * </p>
+     *
+     * @param logClass the log implementation of the nodes, shown in the report.
+     * @throws Exception if the cluster fails.
+     */
+    public void testFollowerKeepsTermAfterRestart(@SuppressWarnings("unused") Class<?> logClass) throws Exception {
+        RAFT raftA = raft(0);
+        raftA.setLeaderAndTerm(address(0), 20);
+        addMemberC();
+        RAFT raftC = raft(2);
+
+        // C misses the entries of term 20, which A and B commit.
+        cluster.dropTrafficTo(address(2));
+        for (int i = 1; i <= 3; i++)
+            add(i);
+        cluster.clearDroppedTraffic();
+
+        // Every node moves to term 25 with A as leader, and C votes for A.
+        for (int i = 0; i < 3; i++)
+            raft(i).setLeaderAndTerm(address(0), 25);
+        raftC.votedFor(address(0));
+
+        // A catches C up with the entries of term 20.
+        assertThat(eventually(() -> {
+            raftA.flushCommitTable(address(2));
+            return raftC.lastAppended() == 3;
+        }, 10, TimeUnit.SECONDS))
+                .as("C catches up with A")
+                .isTrue();
+
+        raftC.stop();
+        raftC.log(null); // required to re-initialize the log
+        ((CounterStateMachine) raftC.stateMachine()).reset();
+        raftC.stateMachineLoaded(false);
+        raftC.start();
+
+        assertThat(raftC.currentTerm())
+                .as("C restarts in the term it reached")
+                .isEqualTo(25);
+        assertThat(raftC.votedFor())
+                .as("C restarts with its vote in that term")
+                .isEqualTo(address(0));
     }
 
     /**

@@ -63,7 +63,7 @@ public class FileBasedLogIntegrationTest {
         log.close();
         log = createLog();
 
-        assertIndices(0, 5, 5, 2);
+        assertIndices(0, 5, 5, 0);
         try (InputStream snapshot = log.getSnapshot()) {
             assertThat(snapshot).isNotNull();
             assertThat(new String(snapshot.readAllBytes())).isEqualTo("snapshot-at-5");
@@ -77,7 +77,7 @@ public class FileBasedLogIntegrationTest {
         log.close();
         log = createLog();
 
-        assertIndices(0, 6, 5, 3);
+        assertIndices(0, 6, 5, 0);
         assertThat(log.get(6)).isNotNull();
     }
 
@@ -127,13 +127,13 @@ public class FileBasedLogIntegrationTest {
         LogEntry snapshotEntry = new LogEntry(7, "snapshot-entry".getBytes());
         log.reinitializeTo(5, snapshotEntry);
 
-        assertIndices(5, 5, 5, 7);
+        assertIndices(5, 5, 5, 0);
         assertThat(log.size()).isEqualTo(1);
 
         log.close();
         log = createLog();
 
-        assertIndices(5, 5, 5, 7);
+        assertIndices(5, 5, 5, 0);
         assertThat(log.size()).isEqualTo(1);
 
         LogEntry loaded = log.get(5);
@@ -148,7 +148,7 @@ public class FileBasedLogIntegrationTest {
         }
 
         append(6, buf, 8, 8);
-        assertIndices(5, 7, 5, 8);
+        assertIndices(5, 7, 5, 0);
     }
 
     public void testReinitializeToWithNullCommandSurvivesReopen() throws Exception {
@@ -161,12 +161,12 @@ public class FileBasedLogIntegrationTest {
         // A term that differs from entry 5 resets the log instead of keeping it.
         log.reinitializeTo(5, new LogEntry(4, null));
 
-        assertIndices(5, 5, 5, 4);
+        assertIndices(5, 5, 5, 0);
 
         log.close();
         log = createLog();
 
-        assertIndices(5, 5, 5, 4);
+        assertIndices(5, 5, 5, 0);
 
         LogEntry loaded = log.get(5);
         assertThat(loaded).isNotNull();
@@ -194,7 +194,7 @@ public class FileBasedLogIntegrationTest {
         log.close();
         log = createLog();
 
-        assertIndices(3, 5, 5, 3);
+        assertIndices(3, 5, 5, 0);
 
         LogEntry snap = log.get(3);
         assertThat(snap).isNotNull();
@@ -301,6 +301,7 @@ public class FileBasedLogIntegrationTest {
             softly.assertThat(log.firstAppended()).as("firstAppended").isEqualTo(firstAppended);
             softly.assertThat(log.lastAppended()).as("lastAppended").isEqualTo(lastAppended);
             softly.assertThat(log.commitIndex()).as("commitIndex").isEqualTo(commitIndex);
+            // Log operations keep the term set with currentTerm(long), whatever the term of the entries.
             softly.assertThat(log.currentTerm()).as("currentTerm").isEqualTo(currentTerm);
         });
     }

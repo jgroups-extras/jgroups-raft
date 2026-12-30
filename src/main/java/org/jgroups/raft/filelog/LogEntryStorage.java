@@ -173,9 +173,10 @@ public final class LogEntryStorage {
       return header.readLogEntry(this);
    }
 
-   public int write(long startIndex, LogEntries entries) throws IOException {
+   public void write(long startIndex, LogEntries entries) throws IOException {
       if (startIndex == 1) {
-         return appendWithoutOverwriteCheck(entries, 1, entryStartOffset);
+         appendWithoutOverwriteCheck(entries, 1, entryStartOffset);
+         return;
       }
       // find previous entry to append
       long previousPosition = positionCache.getPosition(startIndex - 1);
@@ -189,7 +190,7 @@ public final class LogEntryStorage {
       if (lastAppendedHeader == null) {
          throw new IllegalStateException();
       }
-      return appendWithoutOverwriteCheck(entries, startIndex, lastAppendedHeader.nextPosition());
+      appendWithoutOverwriteCheck(entries, startIndex, lastAppendedHeader.nextPosition());
    }
 
    private void setFilePosition(long index, long position) {
@@ -198,8 +199,7 @@ public final class LogEntryStorage {
       }
    }
 
-   private int appendWithoutOverwriteCheck(LogEntries entries, long index, long position) throws IOException {
-      int term = 0;
+   private void appendWithoutOverwriteCheck(LogEntries entries, long index, long position) throws IOException {
       int batchBytes = 0;
       for (LogEntry entry : entries) {
          batchBytes += Header.getTotalLength(entry.length());
@@ -218,7 +218,6 @@ public final class LogEntryStorage {
 
          writeTrailingCRC(crc, batchBuffer, offset);
          setFilePosition(header.index, header.position);
-         term =(int)Math.max(entry.term(), term);
          position = header.nextPosition();
          if (i == (size - 1)) {
             lastAppendedHeader = header;
@@ -236,7 +235,6 @@ public final class LogEntryStorage {
       if (fsync) {
          fileStorage.flush();
       }
-      return term;
    }
 
    private void writeTrailingCRC(CRC32C crc, ByteBuffer buffer, int offset) {
@@ -327,14 +325,14 @@ public final class LogEntryStorage {
       lastAppendedHeader = header;
    }
 
-   public long removeNew(long index) throws IOException {
+   public void removeNew(long index) throws IOException {
       // remove all?
       if (index == 1) {
          fileStorage.truncateTo(0);
          writeFileHeader();
          positionCache.invalidateFrom(1);
          lastAppended = 0;
-         return 0;
+         return;
       }
       long position = positionCache.getPosition(index - 1);
       Header previousHeader = readHeader(position);
@@ -344,7 +342,6 @@ public final class LogEntryStorage {
       fileStorage.truncateTo(previousHeader.nextPosition());
       positionCache.invalidateFrom(index);
       lastAppended = index - 1;
-      return previousHeader.term;
    }
 
    public void forEach(ObjLongConsumer<LogEntry> consumer, long startIndex, long endIndex) throws IOException {
