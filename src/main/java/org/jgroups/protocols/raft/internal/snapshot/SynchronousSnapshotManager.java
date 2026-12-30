@@ -102,6 +102,15 @@ final class SynchronousSnapshotManager implements SnapshotManager {
         }
         long lastIncludedIndex = isr.lastIncludedIndex();
         long lastIncludedTerm = isr.lastIncludedTerm();
+
+        // The node already applied past this snapshot, and restoring it would roll the state machine back.
+        // The node only acknowledges, so the leader stops sending it.
+        if (lastIncludedIndex <= log.commitIndex()) {
+            LOG.debug("Ignoring snapshot at index %d, already committed up to %d", lastIncludedIndex, log.commitIndex());
+            action.onSnapshotInstalled(lastIncludedIndex, lastIncludedTerm);
+            return;
+        }
+
         LOG.debug("Restoring state machine with snapshot (%d bytes), (index=%d, term=%d)", data.remaining(), lastIncludedIndex, lastIncludedTerm);
 
         // Capture the bounds before reading the snapshot.

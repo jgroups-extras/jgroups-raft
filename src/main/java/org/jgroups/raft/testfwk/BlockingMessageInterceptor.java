@@ -4,6 +4,7 @@ import org.jgroups.Message;
 import org.jgroups.util.CompletableFutures;
 
 import java.util.ArrayDeque;
+import java.util.Iterator;
 import java.util.Queue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -145,6 +146,37 @@ public final class BlockingMessageInterceptor {
         if (waiter == null)
             throw new IllegalStateException("No blocked messages");
 
+        waiter.done();
+    }
+
+    /**
+     * Releases the oldest blocked message that matches a selector.
+     *
+     * <p>
+     * The other blocked messages stay blocked, in the order they arrived. Use it to deliver one member's messages while
+     * another member's stay delayed.
+     * </p>
+     *
+     * @param selector Selects the message to release.
+     * @throws IllegalStateException In case no blocked message matches the selector.
+     */
+    public void releaseNext(Predicate<Message> selector) {
+        Waiter waiter = null;
+        synchronized (this) {
+            for (Iterator<Waiter> it = waiters.iterator(); it.hasNext(); ) {
+                Waiter candidate = it.next();
+                if (selector.test(candidate.message)) {
+                    it.remove();
+                    waiter = candidate;
+                    break;
+                }
+            }
+        }
+
+        if (waiter == null)
+            throw new IllegalStateException("No blocked message matches the selector");
+
+        // Release outside the lock.
         waiter.done();
     }
 

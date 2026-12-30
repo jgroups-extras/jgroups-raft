@@ -126,9 +126,12 @@ while one is already in progress are ignored.
 ===== Snapshot installation (follower)
 
 . The leader sends snapshot metadata (index, term, total size) to the follower.
+. If the follower already committed up to the snapshot's index, it acknowledges the snapshot and stops.
+  Restoring it would roll the state machine back.
 . The follower requests chunks in batches, writing each chunk to a temporary file at the offset determined by its chunk index.
 . When all chunks are received, the follower reads the completed file and calls `readContentFrom(in)` to restore the state machine.
 . The follower reinitializes its log from the snapshot.
+  If its log holds the snapshot's last entry with the same term, it keeps the entries after it.
 
 ===== View changes during transfer
 

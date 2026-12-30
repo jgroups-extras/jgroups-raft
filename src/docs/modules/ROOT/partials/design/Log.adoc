@@ -147,8 +147,12 @@ Used by a follower whose entries conflict with the leader's (see the AppendEntri
 Only entries above the commit index are ever deleted this way.
 
 `reinitializeTo(index, entry)`::
-Resets the log to the single `entry` at `index`; `first_appended`, `last_appended` and `commit_index` all become `index`.
-Used after installing a snapshot received from the leader, which replaces the whole log.
+Used after installing a snapshot received from the leader.
+If the log holds an entry at `index` with the term of `entry`, the log keeps the entries after it.
+It drops the entries before `index`, and `commit_index` becomes at least `index`.
+Otherwise, it resets to the single `entry` at `index`; `first_appended`, `last_appended` and `commit_index` all become `index`.
+The follower may have acknowledged the kept entries, and the leader may have counted them to commit.
+Dropping them would lose committed entries.
 
 
 == Snapshots

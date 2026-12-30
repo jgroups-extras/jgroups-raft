@@ -180,6 +180,15 @@ public class InMemoryLog implements Log {
 
     @Override
     public void reinitializeTo(long index, LogEntry entry) {
+        LogEntry existing = get(index);
+        if (existing != null && existing.term() == entry.term()) {
+            // The same index and term means the same entries up to here (Raft paper, Log Matching).
+            // Truncation stops at the commit index, so the commit index moves first.
+            commit_index = Math.max(commit_index, index);
+            truncate(index);
+            return;
+        }
+
         current_term = entry.term();
         // Start a new ring at the snapshot index so ring positions keep matching Raft indexes, whatever it was before.
         // The new ring should also allow the previous instance to be garbage collected.

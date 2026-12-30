@@ -8,6 +8,7 @@ import org.jgroups.Global;
 import org.jgroups.View;
 import org.jgroups.protocols.raft.AsyncSnapshotTransferTest.AsyncCounterStateMachine;
 import org.jgroups.raft.StateMachine;
+import org.jgroups.raft.testfwk.BlockingMessageInterceptor;
 import org.jgroups.raft.testfwk.RaftCluster;
 import org.jgroups.raft.testfwk.RaftNode;
 import org.jgroups.raft.tests.harness.BaseRaftClusterTest;
@@ -456,6 +457,105 @@ public class SnapshotRecoveryTest extends BaseRaftClusterTest<RaftCluster> {
     }
 
     /**
+     * A follower installing a snapshot must keep the entries it already acknowledged past the snapshot.
+     *
+     * <p>
+     * The leader may count those acknowledgements to commit an entry. A follower that drops the entry leaves fewer
+     * members than a majority holding it.
+     * </p>
+     *
+     * @param kind how the state machine takes snapshots, shown in the report.
+     * @param factory creates the state machine of each node.
+     * @throws Exception if the cluster fails.
+     */
+    @Test(dataProvider = "stateMachines")
+    public void testInstallKeepsAcknowledgedEntries(@SuppressWarnings("unused") String kind,
+                                                    @SuppressWarnings("unused") Supplier<StateMachine> factory)
+            throws Exception {
+        RAFT raftA = raft(0);
+        RAFT raftC = addMemberC(FileBasedLog.class);
+        add(1);
+        add(2);
+        add(3);
+
+        // The followers' acknowledgements reach A only when released.
+        // C still pulls snapshot chunks, which are not acknowledgements.
+        BlockingMessageInterceptor acks = cluster.addDeferringInterceptor(m ->
+                !address(0).equals(m.src()) && m.getHeader(raftA.getId()) instanceof AppendEntriesResponse);
+
+        // A sends entries 4 to 7 before committing any of them.
+        // Every request carries commit index 3, so B and C append the entries and stay at commit index 3.
+        submit(raftA, 4);
+        submit(raftA, 5);
+        submit(raftA, 6);
+        CompletableFuture<byte[]> seven = submit(raftA, 7);
+
+        // B acknowledges up to 6, and A commits 6 with it and takes a snapshot there.
+        // A still sees C at index 3, so it does not tell C about the commit.
+        for (int i = 0; i < 3; i++)
+            acks.releaseNext(m -> address(1).equals(m.src()));
+        assertThat(raftA.commitIndex()).isEqualTo(6);
+        raftA.snapshot();
+
+        // A thinks C is behind its snapshot and sends it.
+        // C is still at commit index 3, so it installs it.
+        raftA.flushCommitTable(address(2));
+        assertThat(eventually(() -> raftC.log().firstAppended() == 6, 10, TimeUnit.SECONDS))
+                .as("C installs A's snapshot")
+                .isTrue();
+
+        // The remaining acknowledgements arrive, and A commits entry 7.
+        acks.releaseAll();
+        seven.get(10, TimeUnit.SECONDS);
+
+        assertThat(raftC.lastAppended())
+                .as("C keeps the entry it acknowledged")
+                .isGreaterThanOrEqualTo(7);
+    }
+
+    /**
+     * A follower that already committed past a snapshot must not install it.
+     *
+     * <p>
+     * Restoring it would roll the state machine back to the snapshot. The commit index stays ahead, so the entries in
+     * between would never be applied again.
+     * </p>
+     *
+     * @throws Exception if the cluster fails.
+     */
+    public void testStaleSnapshotIgnored() throws Exception {
+        RAFT raftA = raft(0);
+        RAFT raftC = addMemberC(FileBasedLog.class);
+        add(1);
+        add(2);
+        add(3);
+
+        // C's acknowledgements reach A only later.
+        cluster.addDeferringInterceptor(m ->
+                address(2).equals(m.src()) && m.getHeader(raftC.getId()) instanceof AppendEntriesResponse);
+
+        // A and B commit the next commands, and A takes a snapshot at index 6.
+        // A still sees C at index 3.
+        add(4);
+        add(5);
+        add(6);
+        raftA.snapshot();
+
+        // C learns about each commit with the next request, so it applies up to 7.
+        add(7);
+        add(8);
+        assertThat(raftC.commitIndex()).isEqualTo(7);
+        assertThat(counter(2)).isEqualTo(28);
+
+        // A thinks C is behind its snapshot and sends it.
+        raftA.flushCommitTable(address(2));
+
+        assertThat(counter(2))
+                .as("C keeps the state it already applied")
+                .isEqualTo(28);
+    }
+
+    /**
      * A follower installing a snapshot must receive the term of the last entry the snapshot covers.
      *
      * <p>
@@ -605,10 +705,21 @@ public class SnapshotRecoveryTest extends BaseRaftClusterTest<RaftCluster> {
      * @throws Exception if the addition does not commit.
      */
     private static void add(RAFT leader, int delta) throws Exception {
+        submit(leader, delta).get(10, TimeUnit.SECONDS);
+    }
+
+    /**
+     * Submits an addition to a leader without waiting for it to commit.
+     *
+     * @param leader the current leader.
+     * @param delta the value to add to the counter.
+     * @return the future that completes when the addition commits.
+     * @throws Exception if the leader rejects the addition.
+     */
+    private static CompletableFuture<byte[]> submit(RAFT leader, int delta) throws Exception {
         byte[] buf = new byte[Integer.BYTES];
         Bits.writeInt(delta, buf, 0);
-        CompletableFuture<byte[]> f = leader.setAsync(buf, 0, buf.length);
-        f.get(10, TimeUnit.SECONDS);
+        return leader.setAsync(buf, 0, buf.length);
     }
 
     /**

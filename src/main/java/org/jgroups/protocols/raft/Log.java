@@ -239,17 +239,23 @@ public interface Log extends Closeable {
     void truncate(long index_exclusive) throws IOException;
 
     /**
-     * Resets the log to contain only the given entry at the given index. Sets {@link #firstAppended()},
-     * {@link #lastAppended()}, and {@link #commitIndex()} to {@code index}. The next entry will be appended
-     * at {@code index + 1}.
+     * Makes the log continue after a snapshot installed from the leader, which covers the log up to {@code entry}.
      *
      * <p>
-     * Typically called after installing a snapshot received from the leader.
+     * When the log holds an entry at {@code index} with the same term, it keeps the entries after it. The node may
+     * have acknowledged them, and the leader may have counted them to commit. Only the entries before {@code index}
+     * are removed, and {@link #commitIndex()} becomes at least {@code index}.
      * </p>
      *
-     * @param index the new starting index
-     * @param entry the single entry to store
-     * @throws IOException if the log cannot be reinitialized
+     * <p>
+     * Otherwise the log is reset to contain only {@code entry} at {@code index}. {@link #firstAppended()},
+     * {@link #lastAppended()} and {@link #commitIndex()} become {@code index}, and the next entry is appended at
+     * {@code index + 1}.
+     * </p>
+     *
+     * @param index the index of the last entry the snapshot covers
+     * @param entry that entry, holding its term
+     * @throws IOException if the log cannot be updated
      */
     void reinitializeTo(long index, LogEntry entry) throws IOException;
 

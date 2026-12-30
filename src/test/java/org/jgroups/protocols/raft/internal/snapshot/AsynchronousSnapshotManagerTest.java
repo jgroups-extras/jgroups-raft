@@ -9,6 +9,8 @@ import org.jgroups.Global;
 import org.jgroups.protocols.raft.FileBasedLog;
 import org.jgroups.protocols.raft.InMemoryLog;
 import org.jgroups.protocols.raft.Log;
+import org.jgroups.protocols.raft.LogEntries;
+import org.jgroups.protocols.raft.LogEntry;
 import org.jgroups.protocols.raft.PersistentState;
 import org.jgroups.protocols.raft.internal.RaftEventLoop;
 import org.jgroups.protocols.raft.internal.snapshot.messages.SnapshotChunkRequest;
@@ -47,6 +49,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Stream;
 
 import org.testng.annotations.AfterMethod;
@@ -437,6 +440,41 @@ public class AsynchronousSnapshotManagerTest {
         assertThatThrownBy(() -> manager.install(ByteBuffer.allocate(0),
                 new SnapshotMetadataRequest(leader, 1, 2, 5, 64), (idx, t) -> {}))
                 .isInstanceOf(IOException.class);
+    }
+
+    /**
+     * A snapshot at or below the commit index is acknowledged without starting a transfer.
+     *
+     * <p>
+     * The node already applied past it, so restoring it would roll the state machine back.
+     * </p>
+     *
+     * @throws Exception if the test setup fails.
+     */
+    public void testStaleSnapshotAcknowledgedWithoutTransfer() throws Exception {
+        LogEntries entries = new LogEntries();
+        for (int i = 1; i <= 10; i++)
+            entries.add(new LogEntry(1, new byte[] {1}));
+        log.append(1, entries);
+        log.commitIndex(10);
+
+        Address leader = Util.createRandomAddress("leader");
+        CapturingSnapshotSender capturingSender = new CapturingSnapshotSender();
+        AsynchronousSnapshotManager manager = new AsynchronousSnapshotManager(
+                createEventLoop(), new TestAsyncSnapshot(0), persistentState, log, capturingSender, metrics,
+                tempDir, 64, 4);
+
+        AtomicLong acknowledged = new AtomicLong(-1);
+        manager.install(ByteBuffer.allocate(0),
+                new SnapshotMetadataRequest(leader, 1, 1, 5, 128),
+                (idx, t) -> acknowledged.set(idx));
+
+        assertThat(acknowledged.get())
+                .as("The node acknowledges the snapshot it already holds")
+                .isEqualTo(5);
+        assertThat(capturingSender.chunkRequestCount.get())
+                .as("The node does not pull the snapshot")
+                .isZero();
     }
 
     public void testDuplicateMetadataIgnored() throws Exception {

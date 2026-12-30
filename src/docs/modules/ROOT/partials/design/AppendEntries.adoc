@@ -179,8 +179,14 @@ The reasons for the asynchronous model are in the async snapshots explanation of
 === On reception of a snapshot S from the leader (at P)
 
 - If P is degraded, ignore S
+- If S.last-included-index <= P.commit-index, acknowledge S and stop here
+  // P already applied past S, and restoring S would roll the state machine back.
+  // With asynchronous snapshots, P checks the metadata request and pulls no chunk.
 - Restore the state machine from S
   ** If the restore fails, P degrades and stops here (see the log integrity design)
 - Persist S as the log's snapshot
-- Reinitialize the log at S.last-included-index and S.last-included-term, discarding the entries it covers
-- Set last-appended and commit-index to S.last-included-index
+- Reinitialize the log at S.last-included-index and S.last-included-term
+  ** If P's log holds an entry at S.last-included-index with S.last-included-term, keep the entries after it
+  // P may have acknowledged these entries, and the leader may have counted them to commit.
+  ** Otherwise, discard the whole log
+- Set last-appended and commit-index from the log

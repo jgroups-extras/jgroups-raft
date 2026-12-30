@@ -474,6 +474,29 @@ public class LogTest {
         assertIndexedEntry(log.get(6), 6, 4);
     }
 
+    /**
+     * A snapshot that ends with an entry the log already holds keeps the entries after it.
+     *
+     * @param log the log under test.
+     * @throws Exception if the log fails.
+     */
+    public void testReinitializeKeepsMatchingLog(Log log) throws Exception {
+        this.log=log;
+        log.init(filename, null);
+        appendIndexed(log, 1, 10, 1);
+
+        // Entry 5 has term 1, the same as the snapshot's last entry.
+        log.reinitializeTo(5, new LogEntry(1, null));
+
+        assertThat(log.firstAppended()).isEqualTo(5);
+        assertThat(log.commitIndex()).isEqualTo(5);
+        assertThat(log.lastAppended()).isEqualTo(10);
+        assertIndexedEntry(log.get(8), 8, 1);
+
+        appendIndexed(log, 11, 11, 1);
+        assertIndexedEntry(log.get(11), 11, 1);
+    }
+
     public void testGetPastLastAppendedAfterTruncate(Log log) throws Exception {
         this.log=log;
         log.init(filename, null);

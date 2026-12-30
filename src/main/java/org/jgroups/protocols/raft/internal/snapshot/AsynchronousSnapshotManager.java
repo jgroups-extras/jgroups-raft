@@ -282,7 +282,13 @@ final class AsynchronousSnapshotManager implements SnapshotManager {
         return log.firstAppended() > commitIndex;
     }
 
-    private void handleMetadata(SnapshotMetadataRequest smr, PostInstallAction action) throws IOException {
+    private void handleMetadata(SnapshotMetadataRequest smr, PostInstallAction action) throws Exception {
+        if (smr.lastIncludedIndex() <= log.commitIndex()) {
+            LOG.debug("Ignoring snapshot at index %d, already committed up to %d", smr.lastIncludedIndex(), log.commitIndex());
+            action.onSnapshotInstalled(smr.lastIncludedIndex(), smr.lastIncludedTerm());
+            return;
+        }
+
         if (transfer != null) {
             // Metadata is only ever received to START a transfer.
             // A follower would only ever have a single transfer in progress at any given time.

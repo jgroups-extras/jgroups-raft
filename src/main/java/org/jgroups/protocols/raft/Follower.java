@@ -46,7 +46,9 @@ public class Follower extends RaftImpl {
             if (msg.getArray() != null)
                 sn = ByteBuffer.wrap(msg.getArray(), msg.getOffset(), msg.getLength());
             snapshotManager.install(sn, hdr, (lastIncludedIndex, lastIncludedTerm) -> {
-                raft.commit_index = raft.last_appended = lastIncludedIndex;
+                // The log may keep entries past the snapshot.
+                raft.commit_index = raft.log_impl.commitIndex();
+                raft.last_appended = raft.log_impl.lastAppended();
                 AppendResult result = new AppendResult(AppendResult.Result.OK, lastIncludedIndex)
                         .commitIndex(raft.commitIndex());
                 Message ack = new EmptyMessage(leader)

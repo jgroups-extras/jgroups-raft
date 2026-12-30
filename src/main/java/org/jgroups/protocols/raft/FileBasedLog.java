@@ -205,6 +205,16 @@ public class FileBasedLog implements Log {
 
    @Override
    public void reinitializeTo(long index, LogEntry entry) throws IOException {
+      LogEntry existing = get(index);
+      if (existing != null && existing.term() == entry.term()) {
+         // The same index and term means the same entries up to here (Raft paper, log matching).
+         // Truncation stops at the commit index, so the commit index moves first.
+         if (commitIndex < index)
+            commitIndex(index);
+         truncate(index);
+         return;
+      }
+
       MetadataStorage metadataStorage = checkMetadataStarted();
       checkLogEntryStorageStarted().reinitializeTo(index, entry);
 

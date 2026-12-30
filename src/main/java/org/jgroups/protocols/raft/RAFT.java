@@ -792,7 +792,9 @@ public class RAFT extends Protocol implements Settable, DynamicMembership {
         // Finishing the install makes the log continue after the snapshot.
         if (sp.index() > commit_index) {
             log_impl.reinitializeTo(sp.index(), new LogEntry(sp.term(), null));
-            commit_index = last_appended = sp.index();
+            // The log may keep entries past the snapshot.
+            commit_index = log_impl.commitIndex();
+            last_appended = log_impl.lastAppended();
         }
         // Entries up to the snapshot's index are already part of the restored state.
         long from = sp.index() + 1;

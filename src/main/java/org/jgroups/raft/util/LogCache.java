@@ -244,8 +244,9 @@ public final class LogCache implements Log, LogCacheControl {
 
         if (!passthrough) {
             cache.clear();
-            cache = new ArrayRingBuffer<>(max_size, index);
-            cache.add(le);
+            // The log may keep entries past the snapshot.
+            // The cache starts empty after the log's last entry, and earlier reads go to the log.
+            cache = new ArrayRingBuffer<>(max_size, last_appended + 1);
         }
     }
 

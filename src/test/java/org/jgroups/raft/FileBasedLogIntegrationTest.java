@@ -158,18 +158,19 @@ public class FileBasedLogIntegrationTest {
         append(1, buf, 1, 1, 2, 2, 3);
         log.commitIndex(5);
 
-        log.reinitializeTo(5, new LogEntry(3, null));
+        // A term that differs from entry 5 resets the log instead of keeping it.
+        log.reinitializeTo(5, new LogEntry(4, null));
 
-        assertIndices(5, 5, 5, 3);
+        assertIndices(5, 5, 5, 4);
 
         log.close();
         log = createLog();
 
-        assertIndices(5, 5, 5, 3);
+        assertIndices(5, 5, 5, 4);
 
         LogEntry loaded = log.get(5);
         assertThat(loaded).isNotNull();
-        assertThat(loaded.term()).isEqualTo(3);
+        assertThat(loaded.term()).isEqualTo(4);
         assertThat(loaded.length()).isZero();
 
         for (int i = 1; i <= 4; i++) {
@@ -184,9 +185,10 @@ public class FileBasedLogIntegrationTest {
         append(1, buf, 1, 1, 2);
         log.commitIndex(3);
 
-        log.reinitializeTo(3, new LogEntry(2, null));
+        // A term that differs from entry 3 resets the log instead of keeping it.
+        log.reinitializeTo(3, new LogEntry(3, null));
 
-        append(4, buf, 2, 3);
+        append(4, buf, 3, 3);
         log.commitIndex(5);
 
         log.close();
@@ -196,7 +198,7 @@ public class FileBasedLogIntegrationTest {
 
         LogEntry snap = log.get(3);
         assertThat(snap).isNotNull();
-        assertThat(snap.term()).isEqualTo(2);
+        assertThat(snap.term()).isEqualTo(3);
         assertThat(snap.length()).isZero();
 
         assertThat(log.get(4)).isNotNull();
