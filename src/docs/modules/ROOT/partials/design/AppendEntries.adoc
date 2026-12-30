@@ -173,6 +173,13 @@ The `SnapshotManager` sends the snapshot; which implementation is used depends o
 In both cases, last-included-index and last-included-term come from the snapshot itself, never from the leader's log.
 The log design explains why.
 
+The leader can replace its snapshot while P pulls it.
+Every `SnapshotChunkRequest` names the last-included-index of the snapshot P is pulling.
+The leader serves chunks only when it matches the index of its stored snapshot.
+Otherwise, it sends a `SnapshotMetadataRequest` for the stored snapshot, and P starts the transfer over.
+P never combines chunks of two snapshots.
+The index alone identifies a snapshot, because two snapshots at the same index hold the same committed state.
+
 The reasons for the asynchronous model are in the async snapshots explanation of the manual.
 
 

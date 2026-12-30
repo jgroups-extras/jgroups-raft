@@ -671,7 +671,8 @@ public class AsynchronousSnapshotManagerTest {
     }
 
     public void testTransferToServesChunks() throws Exception {
-        ByteBuffer snapshot = createSnapshotBuffer(persistentState, 42);
+        // The request names the index of the stored snapshot.
+        ByteBuffer snapshot = createSnapshotBuffer(new SnapshotPreamble(5, 2), persistentState, 42);
         byte[] expected = new byte[snapshot.remaining()];
         snapshot.duplicate().get(expected);
         log.setSnapshot(new ByteArrayInputStream(snapshot.array(), snapshot.position(), snapshot.remaining()));
@@ -710,8 +711,52 @@ public class AsynchronousSnapshotManagerTest {
         assertThat(lastChunkDone.get()).isTrue();
     }
 
+    /**
+     * A chunk request for a snapshot the leader replaced starts the transfer over.
+     *
+     * <p>
+     * The follower started pulling a snapshot at index 5, and the leader then replaced it with one at index 8.
+     * </p>
+     *
+     * @throws Exception if the test setup fails.
+     */
+    public void testReplacedSnapshotSendsMetadata() throws Exception {
+        ByteBuffer snapshot = createSnapshotBuffer(new SnapshotPreamble(8, 2), persistentState, 99);
+        log.setSnapshot(new ByteArrayInputStream(snapshot.array(), snapshot.position(), snapshot.remaining()));
+        log.currentTerm(3);
+
+        Address dest = Util.createRandomAddress("target");
+        AtomicLong announcedIndex = new AtomicLong(-1);
+        AtomicInteger chunkCount = new AtomicInteger();
+        SnapshotSender capturingSender = new NoOpSnapshotSender() {
+            @Override
+            public void sendMetadata(Address d, long currTerm, long lastIncludedIndex, long lastIncludedTerm, long totalSize) {
+                announcedIndex.set(lastIncludedIndex);
+            }
+
+            @Override
+            public void sendChunkResponse(Address d, long currTerm, long lastIncludedIndex, ByteBuffer chunk, long offset, boolean done) {
+                chunkCount.incrementAndGet();
+            }
+        };
+
+        // The responses are sent in the calling thread, so the assertions see every one of them.
+        AsynchronousSnapshotManager manager = new AsynchronousSnapshotManager(
+                createEventLoop(Runnable::run), new TestAsyncSnapshot(0), persistentState, log, capturingSender,
+                metrics, tempDir, 16, 4);
+        manager.transferTo(null, new SnapshotChunkRequest(3, 5, 0, 4), dest);
+
+        assertThat(chunkCount.get())
+                .as("The leader serves no chunk of the new snapshot under the old index")
+                .isZero();
+        assertThat(announcedIndex.get())
+                .as("The leader announces the new snapshot")
+                .isEqualTo(8);
+    }
+
     public void testTransferToRequestBeyondSnapshotSize() throws Exception {
-        ByteBuffer snapshot = createSnapshotBuffer(persistentState, 42);
+        // The request names the index of the stored snapshot.
+        ByteBuffer snapshot = createSnapshotBuffer(new SnapshotPreamble(5, 2), persistentState, 42);
         log.setSnapshot(new ByteArrayInputStream(snapshot.array(), snapshot.position(), snapshot.remaining()));
         log.currentTerm(3);
 

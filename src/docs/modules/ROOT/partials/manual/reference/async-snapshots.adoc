@@ -133,6 +133,12 @@ while one is already in progress are ignored.
 . The follower reinitializes its log from the snapshot.
   If its log holds the snapshot's last entry with the same term, it keeps the entries after it.
 
+===== Snapshot replaced during transfer
+
+The leader can take a new snapshot while a follower pulls the previous one.
+The leader then answers the next chunk request with the metadata of the new snapshot.
+The follower discards the chunks it received and pulls the new snapshot from the start.
+
 ===== View changes during transfer
 
 If a view change occurs during a chunked transfer (leader steps down, follower leaves the cluster), the follower discards its temporary file and any partial state.

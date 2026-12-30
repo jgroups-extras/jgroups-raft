@@ -170,19 +170,22 @@ final class AsynchronousSnapshotManager implements SnapshotManager {
         // If this is the first request, the leader only submits to the follower information about the snapshot.
         // The follower is then responsible to continue requesting chunks of the snapshot, the leader doesn't hold any state for that.
         if (hdr == null) {
-            SnapshotPreamble preamble;
-            try (InputStream snapshot = log.getSnapshot()) {
-                preamble = SnapshotPreamble.readFrom(new DataInputStream(snapshot), log);
-            }
-            long totalSize = log.snapshotSize();
-
-            LOG.debug("Sending snapshot metadata to %s (%s, size=%d)", dest, preamble, totalSize);
-            sender.sendMetadata(dest, log.currentTerm(), preamble.index(), preamble.term(), totalSize);
+            sendMetadata(dest, storedPreamble());
             return;
         }
 
         if (!(hdr instanceof SnapshotChunkRequest scr)) {
             LOG.warn("Unexpected request for async snapshot manager: %s", hdr);
+            return;
+        }
+
+        // The leader replaced the snapshot the follower is pulling from.
+        // Chunks of the new file under the old index would mix different snapshots.
+        // The metadata makes the follower start over with the updated snapshot.
+        SnapshotPreamble stored = storedPreamble();
+        if (stored.index() != scr.lastIncludedIndex()) {
+            LOG.debug("Chunk request for snapshot at index %d, but the stored snapshot is %s", scr.lastIncludedIndex(), stored);
+            sendMetadata(dest, stored);
             return;
         }
 
@@ -265,6 +268,32 @@ final class AsynchronousSnapshotManager implements SnapshotManager {
     }
 
     /**
+     * Reads the index and term of the snapshot stored in the log.
+     *
+     * @return the preamble of the stored snapshot.
+     * @throws IOException if the snapshot cannot be read.
+     */
+    private SnapshotPreamble storedPreamble() throws IOException {
+        // Only the first bytes are read, the rest of the snapshot stays on disk.
+        try (InputStream snapshot = log.getSnapshot()) {
+            return SnapshotPreamble.readFrom(new DataInputStream(snapshot), log);
+        }
+    }
+
+    /**
+     * Announces the stored snapshot to a follower, which then pulls it in chunks.
+     *
+     * @param dest the follower to receive the snapshot.
+     * @param preamble the index and term of the stored snapshot.
+     * @throws IOException if the snapshot size cannot be read.
+     */
+    private void sendMetadata(Address dest, SnapshotPreamble preamble) throws IOException {
+        long totalSize = log.snapshotSize();
+        LOG.debug("Sending snapshot metadata to %s (%s, size=%d)", dest, preamble, totalSize);
+        sender.sendMetadata(dest, log.currentTerm(), preamble.index(), preamble.term(), totalSize);
+    }
+
+    /**
      * Checks whether a snapshot installed from the leader made an asynchronous local snapshot obsolete.
      *
      * <p>
@@ -320,8 +349,10 @@ final class AsynchronousSnapshotManager implements SnapshotManager {
         // Start requesting the chunks from the leader.
         // The follower will request N chunks at a time to try and keep the pipeline busy with several smaller messages.
         int initialBatch = Math.min(batchSize, tracker.totalChunks());
-        sender.sendChunkRequest(smr.leader(), smr.currTerm(), smr.lastIncludedIndex(), 0, initialBatch);
+        // Track before sending the request.
+        // With reentrancy, sending the request could start another transfer.
         tracker.markRequested(initialBatch);
+        sender.sendChunkRequest(smr.leader(), smr.currTerm(), smr.lastIncludedIndex(), 0, initialBatch);
     }
 
     private void handleChunkResponse(ByteBuffer buffer, SnapshotChunkResponse scr) throws Exception {
@@ -361,8 +392,8 @@ final class AsynchronousSnapshotManager implements SnapshotManager {
         if (transfer.tracker.shouldRefill()) {
             int count = transfer.tracker.refillCount();
             int start = transfer.tracker.nextRequestStart();
-            sender.sendChunkRequest(transfer.leader, transfer.currentTerm, transfer.lastIncludedIndex, start, count);
             transfer.tracker.markRequested(count);
+            sender.sendChunkRequest(transfer.leader, transfer.currentTerm, transfer.lastIncludedIndex, start, count);
         }
     }
 

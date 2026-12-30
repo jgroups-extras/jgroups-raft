@@ -7,6 +7,7 @@ import static org.jgroups.raft.testfwk.RaftTestUtils.eventually;
 import org.jgroups.Global;
 import org.jgroups.View;
 import org.jgroups.protocols.raft.AsyncSnapshotTransferTest.AsyncCounterStateMachine;
+import org.jgroups.protocols.raft.internal.snapshot.messages.SnapshotChunkResponse;
 import org.jgroups.raft.StateMachine;
 import org.jgroups.raft.testfwk.BlockingMessageInterceptor;
 import org.jgroups.raft.testfwk.RaftCluster;
@@ -69,6 +70,19 @@ public class SnapshotRecoveryTest extends BaseRaftClusterTest<RaftCluster> {
         };
     }
 
+    /**
+     * Provides the state machine that transfers its snapshot in chunks.
+     *
+     * @return a name for the report and a factory of state machines.
+     */
+    @DataProvider
+    static Object[][] chunkedStateMachine() {
+        Supplier<StateMachine> asynchronous = AsyncCounterStateMachine::new;
+        return new Object[][] {
+                {"asynchronous", asynchronous},
+        };
+    }
+
     @Override
     @SuppressWarnings("unchecked")
     protected void passDataProviderParameters(Object[] args) {
@@ -86,6 +100,9 @@ public class SnapshotRecoveryTest extends BaseRaftClusterTest<RaftCluster> {
         raft.stateMachine(stateMachineFactory.get())
                 .synchronous(true)
                 .resendInterval(600_000);
+        // A chunked snapshot takes several requests, one chunk each.
+        raft.snapshot_chunk_size = 16;
+        raft.snapshot_batch_size = 1;
     }
 
     @Override
@@ -602,6 +619,79 @@ public class SnapshotRecoveryTest extends BaseRaftClusterTest<RaftCluster> {
         assertThat(raftC.entryTerm(6))
                 .as("C's log agrees with A's at the snapshot index")
                 .isEqualTo(raftA.entryTerm(6));
+    }
+
+    /**
+     * A follower pulling a snapshot that the leader replaces must not install a mix of both snapshots.
+     *
+     * <p>
+     * Leadership then moves, after the install, to a node that never took a snapshot. That node sends entries instead of
+     * a snapshot, so nothing repairs a mixed state afterward.
+     * </p>
+     *
+     * @param kind how the state machine takes snapshots, shown in the report.
+     * @param factory creates the state machine of each node.
+     * @throws Exception if the cluster fails.
+     */
+    @Test(dataProvider = "chunkedStateMachine")
+    public void testReplacedSnapshotNotMixed(@SuppressWarnings("unused") String kind,
+                                            @SuppressWarnings("unused") Supplier<StateMachine> factory)
+            throws Exception {
+        RAFT raftA = raft(0);
+        RAFT raftB = raft(1);
+        RAFT raftC = addMemberC(FileBasedLog.class);
+
+        // C misses the first commands, and A covers them with a snapshot at index 5.
+        cluster.dropTrafficTo(address(2));
+        for (int i = 1; i <= 5; i++)
+            add(i);
+        raftA.snapshot();
+        cluster.clearDroppedTraffic();
+
+        // A's chunks reach C only when released.
+        BlockingMessageInterceptor chunks = cluster.addDeferringInterceptor(m ->
+                address(0).equals(m.src()) && m.getHeader(raftA.getId()) instanceof SnapshotChunkResponse);
+
+        // C pulls the first chunk, and A already read the second one from the same snapshot.
+        raftA.flushCommitTable(address(2));
+        assertThat(eventually(() -> chunks.numberOfBlockedMessages() == 1, 10, TimeUnit.SECONDS)).isTrue();
+        chunks.releaseNext();
+        assertThat(eventually(() -> chunks.numberOfBlockedMessages() == 1, 10, TimeUnit.SECONDS)).isTrue();
+
+        // A commits more commands without C, and replaces its snapshot with one at index 8.
+        cluster.dropTrafficTo(address(2));
+        for (int i = 6; i <= 8; i++)
+            add(i);
+        raftA.snapshot();
+        cluster.clearDroppedTraffic();
+
+        // C's acknowledgements never reach A, so A cannot resend its new snapshot to C.
+        // The other messages flow, so C keeps pulling from A until it installs a snapshot.
+        cluster.addDeferringInterceptor(m -> address(2).equals(m.src()) && address(0).equals(m.dest())
+                && m.getHeader(raftC.getId()) instanceof AppendEntriesResponse);
+        chunks.releaseAll();
+        assertThat(eventually(() -> raftC.log().firstAppended() >= 5, 10, TimeUnit.SECONDS))
+                .as("C installs a snapshot")
+                .isTrue();
+
+        // B becomes leader.
+        // B never took a snapshot, so it catches C up with entries.
+        raftA.setLeaderAndTerm(address(1), TERM + 1);
+        raftB.setLeaderAndTerm(address(1), TERM + 1);
+        raftC.setLeaderAndTerm(address(1), TERM + 1);
+
+        // B commits a command that changes nothing, and catches C up.
+        add(raftB, 0);
+        assertThat(eventually(() -> {
+            raftB.flushCommitTable(address(2));
+            return raftC.commitIndex() == raftB.commitIndex();
+        }, 10, TimeUnit.SECONDS))
+                .as("C catches up with B")
+                .isTrue();
+
+        assertThat(counter(2))
+                .as("C holds the same state as the leader")
+                .isEqualTo(counter(1));
     }
 
     /**
