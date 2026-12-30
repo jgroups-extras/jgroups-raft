@@ -533,6 +533,42 @@ public class AsynchronousSnapshotManagerTest {
         assertThat(metrics.numFailedChunkTransfers()).isEqualTo(1);
     }
 
+    public void testNewTermRestartsTransfer() throws Exception {
+        Address leader = Util.createRandomAddress("leader");
+        TestAsyncSnapshot target = new TestAsyncSnapshot(0);
+        CapturingSnapshotSender capturingSender = new CapturingSnapshotSender();
+
+        AsynchronousSnapshotManager manager = new AsynchronousSnapshotManager(
+                createEventLoop(), target, persistentState, log, capturingSender, metrics,
+                tempDir, 64, 4);
+
+        long lastTerm = 2;
+        long lastIndex = 5;
+        long totalSize = 128;
+
+        manager.install(ByteBuffer.allocate(0),
+                new SnapshotMetadataRequest(leader, 1, lastTerm, lastIndex, totalSize),
+                (idx, t) -> {});
+
+        assertThat(capturingSender.chunkRequestCount.get()).isEqualTo(1);
+
+        // The same leader won a later election and announces the same snapshot.
+        // The leader drops requests from the previous term, so the transfer starts over.
+        manager.install(ByteBuffer.allocate(0),
+                new SnapshotMetadataRequest(leader, 2, lastTerm, lastIndex, totalSize),
+                (idx, t) -> {});
+
+        assertThat(capturingSender.chunkRequestCount.get())
+                .as("The transfer requests chunks again")
+                .isEqualTo(2);
+        assertThat(capturingSender.lastChunkRequestTerm.get())
+                .as("The requests carry the new term")
+                .isEqualTo(2);
+        assertThat(metrics.numFailedChunkTransfers())
+                .as("The transfer from the previous term is aborted")
+                .isEqualTo(1);
+    }
+
     public void testDifferentMetadataAbortsAndRestarts() throws Exception {
         Address leader = Util.createRandomAddress("leader");
         TestAsyncSnapshot target = new TestAsyncSnapshot(0);
@@ -1075,10 +1111,12 @@ public class AsynchronousSnapshotManagerTest {
 
     private static class CapturingSnapshotSender extends NoOpSnapshotSender {
         final AtomicInteger chunkRequestCount = new AtomicInteger();
+        final AtomicLong lastChunkRequestTerm = new AtomicLong();
 
         @Override
         public void sendChunkRequest(Address dest, long currTerm, long lastIncludedIndex, int startChunk, int count) {
             chunkRequestCount.incrementAndGet();
+            lastChunkRequestTerm.set(currTerm);
         }
     }
 

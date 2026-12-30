@@ -321,13 +321,17 @@ final class AsynchronousSnapshotManager implements SnapshotManager {
         if (transfer != null) {
             // Metadata is only ever received to START a transfer.
             // A follower would only ever have a single transfer in progress at any given time.
-            // If there is a transfer in progress, we double-check whether it is the same transfer.
-            if (transfer.lastIncludedIndex == smr.lastIncludedIndex() && Objects.equals(transfer.leader(), smr.leader())) {
+            // A repeat comes from the same leader, for the same snapshot, in the same term.
+            // Each node drops messages from an older term.
+            // After a new election, the chunks in flight are lost, even when the same leader wins again.
+            if (transfer.lastIncludedIndex == smr.lastIncludedIndex()
+                    && Objects.equals(transfer.leader(), smr.leader())
+                    && transfer.currentTerm == smr.currTerm()) {
                 LOG.debug("Repeated request for same index, and transfer already in progress, returning: %s", smr);
                 return;
             }
 
-            // If this is a request from another transfer, e.g., there was a leader change, we abort and start a new one.
+            // If this is a request from another transfer, e.g., a new leader, or new term.
             abortActiveTransfer();
         }
 

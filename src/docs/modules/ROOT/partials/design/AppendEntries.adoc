@@ -28,6 +28,9 @@
     ** Flow control waits for the credits of every member. A member that stops answering blocks the leader, although
        a majority is reachable, until failure detection removes it from the view
     ** Without reliability, the leader does not keep a copy of every request for a member that does not acknowledge it
+* Snapshot messages use the reliable unicast of JGroups, which retransmits them until they are delivered
+    ** P never asks again for a chunk it requested, and ignores repeated metadata for the transfer in progress.
+       Removing reliability from these messages would stall transfers
 * Requests without entries skip flow control anyway, as their payload is empty
 * Every request carries the newest round of pending linearizable reads (dissertation, §6.4, step 3), so any request P
   answers confirms them, also when the request first sent for them was lost. A response confirms the reads of the round
@@ -179,6 +182,10 @@ The leader serves chunks only when it matches the index of its stored snapshot.
 Otherwise, it sends a `SnapshotMetadataRequest` for the stored snapshot, and P starts the transfer over.
 P never combines chunks of two snapshots.
 The index alone identifies a snapshot, because two snapshots at the same index hold the same committed state.
+
+Every snapshot message carries the term it was sent in, and each node drops messages from an older term.
+After an election, the chunks in flight are lost, also when the same leader wins again.
+P starts the transfer over when the metadata comes from another leader, or from the same leader in a newer term.
 
 The reasons for the asynchronous model are in the async snapshots explanation of the manual.
 
