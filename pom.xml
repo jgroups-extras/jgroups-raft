@@ -68,7 +68,7 @@
         <site.node.version>v22.12.0</site.node.version>
 
         <!-- Code quality red tape. -->
-        <version.puppycrawl>12.3.1</version.puppycrawl>
+        <version.puppycrawl>14.6.0</version.puppycrawl>
         <version.spotbugs.plugin>4.10.5.0</version.spotbugs.plugin>
         <version.pmd.plugin>3.28.0</version.pmd.plugin>
         <version.jacoco.plugin>0.8.16</version.jacoco.plugin>
